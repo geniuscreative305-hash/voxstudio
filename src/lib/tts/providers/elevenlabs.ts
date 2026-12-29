@@ -62,6 +62,30 @@ async function parseErrorMessage(response: Response): Promise<string> {
   return `ElevenLabs API error (${response.status} ${response.statusText})`;
 }
 
+/**
+ * Petakan kata kunci arahan ekspresi Indonesia ke audio tags resmi ElevenLabs v3/v4
+ * tanpa pernah membacakan label ekspresinya secara harfiah.
+ */
+function enrichTextWithElevenLabsTags(
+  text: string,
+  styleInstruction: string | undefined,
+  supportsAudioTags: boolean
+): string {
+  if (!supportsAudioTags || !styleInstruction?.trim()) return text;
+  if (/\[[a-zA-Z\s]{2,24}\]/.test(text)) return text;
+
+  const lower = styleInstruction.toLowerCase();
+  const tags: string[] = [];
+  if (/(tertawa|ketawa|tawa|sinis)/.test(lower)) tags.push('[laughs]');
+  else if (/(berbisik|bisik)/.test(lower)) tags.push('[whispers]');
+  else if (/(menghela|lelah|pasrah)/.test(lower)) tags.push('[sighs]');
+  else if (/(heran|penasaran)/.test(lower)) tags.push('[curious]');
+  else if (/(antusias|semangat)/.test(lower)) tags.push('[excited]');
+  else if (/(tenang|lembut|teduh)/.test(lower)) tags.push('[calm]');
+
+  return tags.length > 0 ? `${tags[0]} ${text}` : text;
+}
+
 export class ElevenLabsProvider implements TTSProviderAdapter {
   readonly id = 'elevenlabs' as const;
   readonly displayName = 'ElevenLabs';
@@ -148,8 +172,14 @@ export class ElevenLabsProvider implements TTSProviderAdapter {
       voiceSettingsPayload.speed = clamp(params.voiceSettings.speed, 0.7, 1.2);
     }
 
+    const enrichedText = enrichTextWithElevenLabsTags(
+      params.text,
+      params.styleInstruction,
+      model.supportsAudioTags
+    );
+
     const body: Record<string, unknown> = {
-      text: params.text,
+      text: enrichedText,
       model_id: params.modelId,
       voice_settings: voiceSettingsPayload,
     };
@@ -196,7 +226,11 @@ export class ElevenLabsProvider implements TTSProviderAdapter {
       model_id: params.modelId,
       inputs: params.inputs.map((turn) => ({
         voice_id: turn.voiceId,
-        text: turn.text,
+        text: enrichTextWithElevenLabsTags(
+          turn.text,
+          turn.styleInstruction,
+          model.supportsAudioTags
+        ),
       })),
     };
 

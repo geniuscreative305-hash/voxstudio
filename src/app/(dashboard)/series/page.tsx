@@ -235,7 +235,7 @@ export default function SeriesPage() {
               <button
                 type="submit"
                 disabled={creatingSeries}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#111827] px-3.5 py-2 text-sm font-medium text-white transition hover:bg-[#1F2937] disabled:opacity-50"
+                className="flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] px-3.5 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1D4ED8] disabled:opacity-50"
               >
                 {creatingSeries ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -399,7 +399,7 @@ export default function SeriesPage() {
                     <button
                       type="submit"
                       disabled={savingChar}
-                      className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-[#111827] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#1F2937] disabled:opacity-50"
+                      className="ml-auto inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1D4ED8] disabled:opacity-50"
                     >
                       {savingChar ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />

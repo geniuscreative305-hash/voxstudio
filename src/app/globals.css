@@ -2,18 +2,23 @@
 
 :root {
   --bg-canvas: #ffffff;
-  --bg-sidebar: #f9fafb;
-  --bg-surface: #f3f4f6;
-  --border-subtle: #e5e7eb;
-  --text-primary: #111827;
-  --text-secondary: #6b7280;
-  --text-placeholder: #9ca3af;
-  --cta-bg: #111827;
-  --cta-hover: #1f2937;
+  --bg-sidebar: #f8fafc;
+  --bg-surface: #f1f5f9;
+  --border-subtle: #e2e8f0;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-placeholder: #94a3b8;
+  --brand-navy: #0f172a;
+  --brand-cobalt: #2563eb;
+  --brand-cobalt-hover: #1d4ed8;
+  --brand-cobalt-soft: #eff6ff;
+  --accent-amber: #d97706;
+  --accent-emerald: #059669;
 }
 
 * {
   box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html,
@@ -24,16 +29,43 @@ body {
   font-family: var(--font-inter), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior-y: none;
 }
 
-/* Custom Range Slider — Clean Minimalist ElevenLabs-inspired Light Mode */
+h1,
+h2,
+h3 {
+  font-family: var(--font-jakarta), var(--font-inter), sans-serif;
+}
+
+/* Safe-Area Helpers untuk iOS Dynamic Island / Home Bar & Android Gesture Bar */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+/* Mencegah iOS Safari auto-zoom saat tap input/select di mobile */
+@media (max-width: 768px) {
+  input[type="text"],
+  input[type="email"],
+  input[type="password"],
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Custom Range Slider — Classic Clean Colored Audio Studio */
 input[type="range"].vox-slider {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 4px;
+  height: 5px;
   border-radius: 9999px;
-  background: #e5e7eb;
+  background: #e2e8f0;
   outline: none;
   transition: background 0.15s ease;
 }
@@ -41,18 +73,23 @@ input[type="range"].vox-slider {
 input[type="range"].vox-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 9999px;
-  background: #111827;
+  background: #2563eb;
   cursor: pointer;
-  border: 2px solid #ffffff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
-  transition: transform 0.15s ease;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.35);
+  transition: transform 0.15s ease, background-color 0.15s ease;
 }
 
 input[type="range"].vox-slider::-webkit-slider-thumb:hover {
   transform: scale(1.12);
+  background: #1d4ed8;
+}
+
+input[type="range"].vox-slider:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.22);
 }
 
 input[type="range"].vox-slider:disabled {
@@ -61,7 +98,8 @@ input[type="range"].vox-slider:disabled {
 }
 
 input[type="range"].vox-slider:disabled::-webkit-slider-thumb {
-  background: #9ca3af;
+  background: #94a3b8;
+  box-shadow: none;
   cursor: not-allowed;
 }
 
@@ -76,10 +114,21 @@ input[type="range"].vox-slider:disabled::-webkit-slider-thumb {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #d1d5db;
+  background: #cbd5e1;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #9ca3af;
+  background: #94a3b8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -165,6 +165,8 @@ export interface ParsedSegment {
   speakerName: string;
   isNarrator: boolean;
   textContent: string;
+  sourceTimestamp?: string;
+  styleInstruction?: string;
   pauseAfterMs: number;
   mergedContinuation?: boolean;
   hasWarning?: boolean;

@@ -322,7 +322,7 @@ export default function SettingsPage() {
             <button
               type="submit"
               disabled={savingEleven || !elevenInput.trim()}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#111827] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#1F2937] disabled:opacity-50"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1D4ED8] disabled:opacity-50"
             >
               {savingEleven && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>{elevenKey ? 'Enkripsi & Ganti Key' : 'Enkripsi & Simpan Key'}</span>
@@ -448,7 +448,7 @@ export default function SettingsPage() {
             <button
               type="submit"
               disabled={savingGemini || !geminiInput.trim()}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#111827] px-4 py-2 text-sm font-medium text-white transition hover:bg-[#1F2937] disabled:opacity-50"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white shadow-xs transition hover:bg-[#1D4ED8] disabled:opacity-50"
             >
               {savingGemini && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>{geminiKey ? 'Enkripsi & Ganti Key' : 'Enkripsi & Simpan Key'}</span>

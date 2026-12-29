@@ -26,6 +26,7 @@ export interface SynthesizeSpeechParams {
   voiceId: string;
   modelId: string;
   text: string;
+  styleInstruction?: string;
   voiceSettings: VoiceSettings;
 }
 
@@ -38,6 +39,7 @@ export interface SynthesizeSpeechResult {
 export interface DialogueInputTurn {
   voiceId: string;
   text: string;
+  styleInstruction?: string;
 }
 
 export interface SynthesizeDialogueParams {

@@ -198,11 +198,16 @@ export class GeminiProvider implements TTSProviderAdapter {
 
   async synthesizeSpeech(params: SynthesizeSpeechParams): Promise<SynthesizeSpeechResult> {
     const cleanText = sanitizeTextForGemini(params.text);
+    const style = params.styleInstruction?.trim();
+    const promptText = style
+      ? `Ucapkan kalimat berikut dengan gaya (${style}), tanpa membacakan arahan gayanya:\n${cleanText}`
+      : cleanText;
+
     const body = {
       contents: [
         {
           role: 'user',
-          parts: [{ text: cleanText }],
+          parts: [{ text: promptText }],
         },
       ],
       generationConfig: {
@@ -232,11 +237,13 @@ export class GeminiProvider implements TTSProviderAdapter {
     // Jika hanya 1 suara unik di chunk ini, pakai single-speaker agar lebih bersih & stabil
     if (uniqueVoices.length <= 1) {
       const joined = params.inputs.map((t) => sanitizeTextForGemini(t.text)).join('\n');
+      const firstStyle = params.inputs.find((t) => t.styleInstruction)?.styleInstruction;
       const single = await this.synthesizeSpeech({
         apiKey: params.apiKey,
         voiceId: uniqueVoices[0] || 'Kore',
         modelId: params.modelId,
         text: joined,
+        styleInstruction: firstStyle,
         voiceSettings: params.voiceSettings ?? {
           speed: 1,
           stability: 0.5,
@@ -266,16 +273,23 @@ export class GeminiProvider implements TTSProviderAdapter {
       };
     });
 
+    const hasStyles = params.inputs.some((t) => Boolean(t.styleInstruction?.trim()));
     const scriptLines = params.inputs.map((turn) => {
       const speakerLabel = voiceToSpeaker.get(turn.voiceId) ?? 'Speaker1';
-      return `${speakerLabel}: ${sanitizeTextForGemini(turn.text)}`;
+      const clean = sanitizeTextForGemini(turn.text);
+      const style = turn.styleInstruction?.trim();
+      return style ? `${speakerLabel} (${style}): ${clean}` : `${speakerLabel}: ${clean}`;
     });
+
+    const promptBody = hasStyles
+      ? `Bacakan percakapan berikut sesuai arahan gaya dalam tanda kurung (jangan membacakan teks dalam tanda kurung):\n${scriptLines.join('\n')}`
+      : scriptLines.join('\n');
 
     const body = {
       contents: [
         {
           role: 'user',
-          parts: [{ text: scriptLines.join('\n') }],
+          parts: [{ text: promptBody }],
         },
       ],
       generationConfig: {

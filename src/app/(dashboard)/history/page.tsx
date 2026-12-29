@@ -36,19 +36,17 @@ export default function HistoryPage() {
   const router = useRouter();
   const {
     seriesList,
+    recentProjects,
+    recentProjectsTotal,
+    recentProjectsLoading,
     playProject,
     requestLoadProjectInStudio,
+    patchCachedProject,
+    removeCachedProject,
     historyRefreshNonce,
     bumpHistoryRefresh,
   } = useVoxStudio();
   const { showToast } = useToast();
-
-  const [projects, setProjects] = useState<ProjectRecord[]>([]);
-  const [total, setTotal] = useState(0);
-  const [offset, setOffset] = useState(0);
-  const [hasMore, setHasMore] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
 
   // Server-side filters
   const [search, setSearch] = useState('');
@@ -56,6 +54,17 @@ export default function HistoryPage() {
   const [modeFilter, setModeFilter] = useState('all');
   const [pinnedOnly, setPinnedOnly] = useState(false);
   const [includeSpeakerSrt, setIncludeSpeakerSrt] = useState(true);
+
+  const isDefaultView =
+    !search.trim() && seriesFilter === 'all' && modeFilter === 'all' && !pinnedOnly;
+
+  // Hydrate instan 0ms dari cache VoxStudioProvider saat halaman dibuka!
+  const [projects, setProjects] = useState<ProjectRecord[]>(recentProjects);
+  const [total, setTotal] = useState(recentProjectsTotal);
+  const [offset, setOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(recentProjectsTotal > recentProjects.length);
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   // Inline rename
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -65,12 +74,21 @@ export default function HistoryPage() {
   const [deleteTarget, setDeleteTarget] = useState<ProjectRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  const LIMIT = 12;
+  const LIMIT = 15;
+
+  useEffect(() => {
+    if (isDefaultView) {
+      setProjects(recentProjects);
+      setTotal(recentProjectsTotal);
+      setHasMore(recentProjectsTotal > recentProjects.length);
+      setOffset(0);
+    }
+  }, [isDefaultView, recentProjects, recentProjectsTotal]);
 
   const fetchProjects = useCallback(
     async (nextOffset: number, append: boolean) => {
       if (append) setLoadingMore(true);
-      else setLoading(true);
+      else if (!isDefaultView || recentProjects.length === 0) setLoading(true);
       try {
         const params = new URLSearchParams({
           limit: String(LIMIT),
@@ -101,21 +119,25 @@ export default function HistoryPage() {
         setLoadingMore(false);
       }
     },
-    [search, seriesFilter, modeFilter, pinnedOnly]
+    [search, seriesFilter, modeFilter, pinnedOnly, isDefaultView, recentProjects.length]
   );
 
   useEffect(() => {
+    if (isDefaultView && recentProjects.length > 0 && historyRefreshNonce === 0) {
+      return;
+    }
     const timer = setTimeout(() => {
       void fetchProjects(0, false);
-    }, 220);
+    }, isDefaultView ? 50 : 220);
     return () => clearTimeout(timer);
-  }, [fetchProjects, historyRefreshNonce]);
+  }, [fetchProjects, historyRefreshNonce, isDefaultView, recentProjects.length]);
 
   const handleTogglePin = async (project: ProjectRecord) => {
     const nextPinned = !project.is_pinned;
     setProjects((prev) =>
       prev.map((p) => (p.id === project.id ? { ...p, is_pinned: nextPinned } : p))
     );
+    patchCachedProject(project.id, { is_pinned: nextPinned });
     try {
       const res = await fetch(`/api/projects/${project.id}`, {
         method: 'PATCH',
@@ -132,6 +154,7 @@ export default function HistoryPage() {
       setProjects((prev) =>
         prev.map((p) => (p.id === project.id ? { ...p, is_pinned: !nextPinned } : p))
       );
+      patchCachedProject(project.id, { is_pinned: !nextPinned });
       showToast({ type: 'error', title: 'Gagal memperbarui status Pin' });
     }
   };
@@ -145,6 +168,7 @@ export default function HistoryPage() {
     setProjects((prev) =>
       prev.map((p) => (p.id === project.id ? { ...p, title: trimmed } : p))
     );
+    patchCachedProject(project.id, { title: trimmed });
     try {
       const res = await fetch(`/api/projects/${project.id}`, {
         method: 'PATCH',
@@ -157,6 +181,7 @@ export default function HistoryPage() {
       setProjects((prev) =>
         prev.map((p) => (p.id === project.id ? { ...p, title: oldTitle } : p))
       );
+      patchCachedProject(project.id, { title: oldTitle });
       showToast({ type: 'error', title: 'Gagal mengganti judul' });
     }
   };
@@ -171,6 +196,7 @@ export default function HistoryPage() {
         throw new Error(data.error || 'Gagal menghapus riwayat.');
       }
       setProjects((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+      removeCachedProject(deleteTarget.id);
       setTotal((t) => Math.max(0, t - 1));
       setDeleteTarget(null);
       bumpHistoryRefresh();
@@ -242,45 +268,46 @@ export default function HistoryPage() {
     }
   };
 
+  const showSkeleton = loading || (isDefaultView && recentProjectsLoading && projects.length === 0);
+
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 lg:px-8">
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+    <div className="mx-auto max-w-6xl px-4 py-5 lg:px-8 lg:py-6">
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-[#111827]">Riwayat Audio</h1>
-          <p className="mt-1 text-sm text-[#6B7280]">
-            {total} proyek tersimpan · Pencarian, filter, dan pagination berjalan langsung di
-            server.
+          <h1 className="text-xl font-bold tracking-tight text-[#0F172A]">Riwayat Audio</h1>
+          <p className="mt-1 text-sm text-[#64748B]">
+            {total} proyek tersimpan · Instan dari cache & pencarian langsung di server.
           </p>
         </div>
 
-        <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] px-3 py-1.5 text-xs text-[#111827]">
+        <label className="inline-flex min-h-[38px] cursor-pointer items-center gap-2 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-[#0F172A]">
           <input
             type="checkbox"
             checked={includeSpeakerSrt}
             onChange={(e) => setIncludeSpeakerSrt(e.target.checked)}
-            className="h-3.5 w-3.5 accent-[#111827]"
+            className="h-4 w-4 accent-[#2563EB]"
           />
-          <span>Sertakan Nama Tokoh pada ekspor .SRT</span>
+          <span>Sertakan Nama Tokoh pada .SRT</span>
         </label>
       </div>
 
       {/* Filter Bar */}
-      <div className="mb-5 flex flex-wrap items-center gap-2.5 rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3">
-        <div className="relative min-w-[220px] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9CA3AF]" />
+      <div className="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-3">
+        <div className="relative min-w-[200px] flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#94A3B8]" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari judul proyek atau isi naskah..."
-            className="w-full rounded-lg border border-[#E5E7EB] bg-white py-2 pl-9 pr-3 text-sm text-[#111827] placeholder-[#9CA3AF] focus:border-[#111827] focus:outline-none"
+            className="min-h-[42px] w-full rounded-lg border border-[#E2E8F0] bg-white py-2 pl-9 pr-3 text-sm text-[#0F172A] placeholder-[#94A3B8] focus:border-[#2563EB] focus:outline-none"
           />
         </div>
 
         <select
           value={seriesFilter}
           onChange={(e) => setSeriesFilter(e.target.value)}
-          className="rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 text-xs font-medium text-[#111827] focus:border-[#111827] focus:outline-none"
+          className="min-h-[42px] rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
         >
           <option value="all">Semua Seri</option>
           <option value="none">Tanpa Seri</option>
@@ -294,7 +321,7 @@ export default function HistoryPage() {
         <select
           value={modeFilter}
           onChange={(e) => setModeFilter(e.target.value)}
-          className="rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 text-xs font-medium text-[#111827] focus:border-[#111827] focus:outline-none"
+          className="min-h-[42px] rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-medium text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
         >
           <option value="all">Semua Mode</option>
           <option value="single">Tunggal</option>
@@ -305,10 +332,10 @@ export default function HistoryPage() {
         <button
           type="button"
           onClick={() => setPinnedOnly((v) => !v)}
-          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+          className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
             pinnedOnly
-              ? 'border-[#111827] bg-[#111827] text-white'
-              : 'border-[#E5E7EB] bg-white text-[#111827] hover:bg-[#F3F4F6]'
+              ? 'border-[#2563EB] bg-[#2563EB] text-white'
+              : 'border-[#E2E8F0] bg-white text-[#0F172A] hover:bg-[#F1F5F9]'
           }`}
         >
           <Pin className="h-3.5 w-3.5" />
@@ -317,19 +344,19 @@ export default function HistoryPage() {
       </div>
 
       {/* List Riwayat */}
-      {loading ? (
+      {showSkeleton ? (
         <div className="space-y-3">
           {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-28 animate-pulse rounded-xl bg-[#F3F4F6]" />
+            <div key={i} className="h-28 animate-pulse rounded-xl bg-[#F1F5F9]" />
           ))}
         </div>
       ) : projects.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-[#E5E7EB] p-12 text-center">
-          <History className="mx-auto h-8 w-8 text-[#9CA3AF]" />
-          <p className="mt-3 text-sm font-semibold text-[#111827]">
+        <div className="rounded-xl border border-dashed border-[#E2E8F0] p-12 text-center">
+          <History className="mx-auto h-8 w-8 text-[#94A3B8]" />
+          <p className="mt-3 text-sm font-semibold text-[#0F172A]">
             Belum ada riwayat audio ditemukan
           </p>
-          <p className="mt-1 text-xs text-[#6B7280]">
+          <p className="mt-1 text-xs text-[#64748B]">
             Buat audio di Studio TTS atau ubah filter pencarian Anda.
           </p>
         </div>
@@ -338,7 +365,7 @@ export default function HistoryPage() {
           {projects.map((project) => (
             <div
               key={project.id}
-              className="rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition hover:border-[#D1D5DB]"
+              className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition hover:border-[#BFDBFE]"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
@@ -354,7 +381,7 @@ export default function HistoryPage() {
                           if (e.key === 'Enter') void handleSaveRename(project);
                           if (e.key === 'Escape') setEditingId(null);
                         }}
-                        className="rounded-lg border border-[#111827] px-2 py-0.5 text-sm font-semibold text-[#111827] focus:outline-none"
+                        className="rounded-lg border border-[#2563EB] px-2 py-0.5 text-sm font-semibold text-[#0F172A] focus:outline-none"
                       />
                     ) : (
                       <button
@@ -363,60 +390,60 @@ export default function HistoryPage() {
                           setEditingId(project.id);
                           setEditingTitle(project.title);
                         }}
-                        className="group inline-flex items-center gap-1.5 text-left text-sm font-semibold text-[#111827] hover:underline"
+                        className="group inline-flex items-center gap-1.5 text-left text-sm font-semibold text-[#0F172A] hover:text-[#2563EB]"
                       >
                         <span>{project.title}</span>
-                        <Pencil className="h-3 w-3 text-[#9CA3AF] opacity-0 transition group-hover:opacity-100" />
+                        <Pencil className="h-3 w-3 text-[#94A3B8] opacity-0 transition group-hover:opacity-100" />
                       </button>
                     )}
 
-                    <span className="rounded-full bg-[#F3F4F6] px-2 py-0.5 text-[11px] font-medium text-[#111827]">
+                    <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-[11px] font-medium text-[#1D4ED8]">
                       {MODE_LABELS[project.mode] ?? project.mode}
                     </span>
 
                     {project.series?.name && (
-                      <span className="rounded-full border border-[#E5E7EB] px-2 py-0.5 text-[11px] text-[#6B7280]">
+                      <span className="rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] text-[#475569]">
                         {project.series.name}
                       </span>
                     )}
 
                     {project.is_pinned && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#111827] px-2 py-0.5 text-[10px] font-medium text-white">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#0F172A] px-2 py-0.5 text-[10px] font-medium text-white">
                         <Pin className="h-2.5 w-2.5 fill-current" />
                         Pinned
                       </span>
                     )}
                   </div>
 
-                  <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#6B7280]">
+                  <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#64748B]">
                     {project.raw_script}
                   </p>
 
-                  <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#6B7280]">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#64748B]">
                     <span>{new Date(project.created_at).toLocaleString('id-ID')}</span>
                     <span>·</span>
-                    <span>Model: {project.model_id}</span>
+                    <span className="font-medium text-[#0F172A]">{project.model_id}</span>
                     <span>·</span>
                     <span>Durasi: {Number(project.duration_sec ?? 0).toFixed(1)}d</span>
                     <span>·</span>
                     <span>
                       {project.billed_chars.toLocaleString('id-ID')} /{' '}
-                      {project.total_chars.toLocaleString('id-ID')} char ditagih
+                      {project.total_chars.toLocaleString('id-ID')} char
                     </span>
                     <span>·</span>
                     <span>Est. US${Number(project.estimated_cost_usd ?? 0).toFixed(4)}</span>
                   </div>
                 </div>
 
-                {/* Tombol Aksi */}
-                <div className="flex flex-wrap items-center gap-1.5">
+                {/* Tombol Aksi Ramah Sentuh Mobile */}
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
                     onClick={() => void playProject(project, true)}
                     disabled={project.status !== 'completed'}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-[#111827] px-3 text-xs font-medium text-white transition hover:bg-[#1F2937] disabled:bg-[#D1D5DB]"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#2563EB] px-3.5 text-xs font-semibold text-white shadow-xs transition hover:bg-[#1D4ED8] disabled:bg-[#CBD5E1]"
                   >
-                    <Play className="h-3 w-3 fill-current" />
+                    <Play className="h-3.5 w-3.5 fill-current" />
                     <span>Putar</span>
                   </button>
 
@@ -427,7 +454,7 @@ export default function HistoryPage() {
                       router.push('/studio');
                     }}
                     title="Muat ulang naskah ke Studio"
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#111827] hover:bg-[#F9FAFB]"
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
                   >
                     <ArrowUpRight className="h-3.5 w-3.5" />
                     <span>Edit</span>
@@ -437,7 +464,7 @@ export default function HistoryPage() {
                     type="button"
                     onClick={() => void fetchEntriesAndExport(project, 'copy')}
                     title="Copy Timestamp (.TXT)"
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#111827] hover:bg-[#F9FAFB]"
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
                   >
                     <Copy className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">Copy</span>
@@ -447,9 +474,9 @@ export default function HistoryPage() {
                     type="button"
                     onClick={() => void fetchEntriesAndExport(project, 'srt')}
                     title="Download Subtitle .SRT"
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#111827] hover:bg-[#F9FAFB]"
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
                   >
-                    <Subtitles className="h-3.5 w-3.5" />
+                    <Subtitles className="h-3.5 w-3.5 text-[#2563EB]" />
                     <span>.SRT</span>
                   </button>
 
@@ -457,7 +484,7 @@ export default function HistoryPage() {
                     type="button"
                     onClick={() => void fetchEntriesAndExport(project, 'txt')}
                     title="Download Timeline .TXT"
-                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#111827] hover:bg-[#F9FAFB]"
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
                   >
                     <FileText className="h-3.5 w-3.5" />
                     <span>.TXT</span>
@@ -470,7 +497,7 @@ export default function HistoryPage() {
                       target="_blank"
                       rel="noopener noreferrer"
                       title="Download MP3"
-                      className="inline-flex h-8 items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2.5 text-xs font-medium text-[#111827] hover:bg-[#F9FAFB]"
+                      className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
                     >
                       <Download className="h-3.5 w-3.5" />
                       <span>MP3</span>
@@ -481,10 +508,10 @@ export default function HistoryPage() {
                     type="button"
                     onClick={() => void handleTogglePin(project)}
                     title={project.is_pinned ? 'Lepas Pin' : 'Pin / Kunci Versi'}
-                    className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition ${
+                    className={`inline-flex h-[38px] w-[38px] items-center justify-center rounded-lg border transition ${
                       project.is_pinned
-                        ? 'border-[#111827] bg-[#111827] text-white'
-                        : 'border-[#E5E7EB] bg-white text-[#6B7280] hover:text-[#111827]'
+                        ? 'border-[#0F172A] bg-[#0F172A] text-white'
+                        : 'border-[#E2E8F0] bg-white text-[#64748B] hover:text-[#0F172A]'
                     }`}
                   >
                     <Pin className="h-3.5 w-3.5" />
@@ -499,7 +526,7 @@ export default function HistoryPage() {
                         ? 'Lepas Pin dulu sebelum menghapus'
                         : 'Hapus riwayat'
                     }
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#E5E7EB] bg-white text-[#9CA3AF] transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-35"
+                    className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#94A3B8] transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 disabled:opacity-35"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -513,7 +540,7 @@ export default function HistoryPage() {
               type="button"
               onClick={() => void fetchProjects(offset + LIMIT, true)}
               disabled={loadingMore}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#E5E7EB] bg-white py-2.5 text-sm font-medium text-[#111827] transition hover:bg-[#F9FAFB] disabled:opacity-50"
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-[#E2E8F0] bg-white py-2.5 text-sm font-medium text-[#0F172A] transition hover:bg-[#F8FAFC] disabled:opacity-50"
             >
               {loadingMore && <Loader2 className="h-4 w-4 animate-spin" />}
               <span>Muat Lebih Banyak</span>

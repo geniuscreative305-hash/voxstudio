@@ -94,6 +94,7 @@ export function StudioWorkspace() {
     glossaryRules,
     refreshSeries,
     refreshKeysAndQuota,
+    prependProjectToHistory,
     playProject,
     studioLoadRequest,
     bumpHistoryRefresh,
@@ -364,6 +365,7 @@ export function StudioWorkspace() {
             return {
               orderIndex: seg.orderIndex,
               textContent: seg.textContent,
+              styleInstruction: seg.styleInstruction,
               voiceId,
               voiceSettings,
             };
@@ -567,13 +569,15 @@ export function StudioWorkspace() {
     );
     const rebuilt = updatedSegments
       .map((seg) => {
-        if (mode === 'narration' && seg.isNarrator) {
+        if (mode === 'narration' && seg.isNarrator && !seg.sourceTimestamp && !seg.styleInstruction) {
           return seg.textContent;
         }
         if (seg.hasWarning) {
           return seg.textContent;
         }
-        return `${seg.speakerName}: ${seg.textContent}`;
+        const tsPrefix = seg.sourceTimestamp ? `[${seg.sourceTimestamp}] ` : '';
+        const styleSuffix = seg.styleInstruction ? ` (${seg.styleInstruction})` : '';
+        return `${tsPrefix}${seg.speakerName}${styleSuffix}: ${seg.textContent}`;
       })
       .join('\n');
     setRawScript(rebuilt);
@@ -614,6 +618,7 @@ export function StudioWorkspace() {
           modelId,
           voiceId,
           textContent: seg.textContent,
+          styleInstruction: seg.styleInstruction,
           useGlossary,
           voiceSettings,
         }),
@@ -699,6 +704,7 @@ export function StudioWorkspace() {
         orderIndex: idx,
         speakerName: seg.speakerName,
         textContent: seg.textContent,
+        styleInstruction: seg.styleInstruction,
         voiceId: assigned.voiceId,
         voiceName: assigned.voiceName,
         voiceSettings,
@@ -774,6 +780,7 @@ export function StudioWorkspace() {
             });
           } else if (event.type === 'complete' && event.project) {
             setRenderProgress({ percent: 100, label: 'Audio selesai!' });
+            prependProjectToHistory(event.project);
             await playProject(event.project, true);
             bumpHistoryRefresh();
             void refreshKeysAndQuota(provider);
@@ -1286,7 +1293,7 @@ export function StudioWorkspace() {
 
           {/* Segmented Switcher 3 Mode + Mobile Settings Trigger */}
           <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-0.5 text-xs">
+            <div className="inline-flex rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-0.5 text-xs">
               {(
                 [
                   { id: 'single', label: 'Tunggal' },
@@ -1298,10 +1305,10 @@ export function StudioWorkspace() {
                   key={m.id}
                   type="button"
                   onClick={() => setMode(m.id)}
-                  className={`rounded-md px-3 py-1.5 font-medium transition ${
+                  className={`min-h-[34px] rounded-lg px-3 py-1.5 font-semibold transition ${
                     mode === m.id
-                      ? 'bg-[#111827] text-white shadow-xs'
-                      : 'text-[#6B7280] hover:text-[#111827]'
+                      ? 'bg-[#2563EB] text-white shadow-xs'
+                      : 'text-[#64748B] hover:text-[#0F172A]'
                   }`}
                 >
                   {m.label}
@@ -1312,7 +1319,7 @@ export function StudioWorkspace() {
             <button
               type="button"
               onClick={() => setMobileRightOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs font-medium text-[#111827] hover:bg-[#F9FAFB] xl:hidden"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#BFDBFE] bg-[#EFF6FF] px-3 py-1.5 text-xs font-semibold text-[#1D4ED8] hover:bg-[#DBEAFE] xl:hidden"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               <span>Settings</span>
@@ -1376,9 +1383,37 @@ export function StudioWorkspace() {
           </div>
         </div>
 
-        {/* Peringatan Kontekstual Model / Parser */}
-        {(hasAudioTagWarning || exceedsModelLimit || parsed.hasWarnings) && (
-          <div className="space-y-1.5 border-b border-[#E5E7EB] bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900 lg:px-6">
+        {/* Peringatan Kontekstual Model / Parser / Multi-Tokoh Gemini */}
+        {(hasAudioTagWarning ||
+          exceedsModelLimit ||
+          parsed.hasWarnings ||
+          (provider === 'gemini' &&
+            mode !== 'single' &&
+            renderMethod === 'dialogue_api' &&
+            parsed.speakers.length > 2)) && (
+          <div className="space-y-1.5 border-b border-[#E2E8F0] bg-amber-50/80 px-4 py-2.5 text-xs text-amber-900 lg:px-6">
+            {provider === 'gemini' &&
+              mode !== 'single' &&
+              renderMethod === 'dialogue_api' &&
+              parsed.speakers.length > 2 && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <span>
+                      Naskah memuat <strong>{parsed.speakers.length} tokoh</strong>. Untuk Google
+                      Gemini TTS (3+ tokoh & ekspresi per baris), metode{' '}
+                      <strong>Per-Baris + Cache</strong> lebih akurat & hemat revisi.
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRenderMethod('per_segment_cache')}
+                    className="rounded-lg bg-[#0F172A] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1E293B]"
+                  >
+                    Pakai Per-Baris Cache
+                  </button>
+                </div>
+              )}
             {hasAudioTagWarning && (
               <div className="flex items-center gap-2">
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
@@ -1486,19 +1521,29 @@ export function StudioWorkspace() {
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[11px] font-medium tabular-nums text-[#9CA3AF]">
+                          <span className="text-[11px] font-medium tabular-nums text-[#94A3B8]">
                             #{idx + 1}
                           </span>
+                          {seg.sourceTimestamp && (
+                            <span className="rounded-md border border-[#E2E8F0] bg-[#F8FAFC] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[#475569]">
+                              {seg.sourceTimestamp}
+                            </span>
+                          )}
                           <span
                             className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium text-white"
                             style={{
                               backgroundColor: seg.hasWarning
                                 ? '#DC2626'
-                                : assigned?.colorHex || '#111827',
+                                : assigned?.colorHex || '#0F172A',
                             }}
                           >
                             {seg.speakerName}
                           </span>
+                          {seg.styleInstruction && (
+                            <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                              {seg.styleInstruction}
+                            </span>
+                          )}
                           {mode !== 'single' && !seg.hasWarning && (
                             <span className="text-[11px] text-[#6B7280]">
                               {assigned?.voiceName ?? 'Belum pilih suara'}
@@ -1725,7 +1770,7 @@ export function StudioWorkspace() {
               type="button"
               onClick={() => void handleGenerateAudio()}
               disabled={isGenerating || !rawScript.trim() || exceedsModelLimit}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#111827] px-5 py-2.5 text-sm font-medium text-white shadow-xs transition hover:bg-[#1F2937] disabled:bg-[#D1D5DB]"
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#2563EB] px-5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-blue-600/20 transition hover:bg-[#1D4ED8] active:scale-[0.99] disabled:bg-[#CBD5E1] disabled:shadow-none"
             >
               {isGenerating ? (
                 <>

@@ -135,12 +135,14 @@ Seluruh migrasi ditulis idempoten & non-destruktif (`CREATE TABLE IF NOT EXISTS`
 # ZONA BAWAH: MASTER CONTEXT & LOGIKA SISTEM TERKINI (LIVING CONTEXT)
 
 ## Status Arsitektur & Lingkungan Aktif
-- **Fase:** Implementasi v1.1 Selesai & Terverifikasi (`tsc --noEmit` & `npm run build` lulus 100%, 25 rute + middleware).
+- **Fase:** Implementasi v1.2 Selesai & Terverifikasi (`tsc --noEmit`, uji unit parser, & `npm run build` lulus 100%, 26 rute + middleware).
 - **Stack:** Next.js 15.5 (App Router) + React 19 + TypeScript + Tailwind CSS v4 + Lucide React + Supabase (`@supabase/ssr`, `@supabase/supabase-js`) + Zod + Node.js native `crypto`, Native MP3 Stitcher & `@breezystack/lamejs` (konversi PCM 24kHz Gemini → MP3 44.1kHz 128kbps tanpa FFmpeg).
+- **Desain UI/UX & Mobile (`ui-ux-pro-max`):** Classic Clean Colored Audio Studio (Putih `#FFFFFF`, Porcelain `#F8FAFC`, Deep Slate Navy `#0F172A`, aksen Royal Cobalt `#2563EB`, Warm Amber `#D97706`, Emerald `#059669`, font `Plus Jakarta Sans` + `Inter`), Mobile-First Android & iOS (5-tab Bottom Nav Bar + drawer *Lainnya*, `viewport-fit=cover` safe-area insets, touch target ≥44px–48px, input `16px` anti auto-zoom iOS, Compact Mobile Mini-Player + expanded sheet).
+- **Performa & Zero-Delay Navigation:** Single-trip `/api/bootstrap` (`Promise.all`), Stale-While-Revalidate cache memori + `sessionStorage` untuk seluruh 6 menu termasuk Riwayat halaman 1 (0ms load), route prefetching semua 6 rute utama, dan Optimistic UI penuh.
 - **Provider TTS Aktif:** **ElevenLabs** (`eleven_v4`, `eleven_v4_turbo`, `eleven_v3`, `eleven_multilingual_v2`, `eleven_flash_v2_5`) dan **Google Gemini TTS** (`gemini-2.5-flash-preview-tts`, `gemini-2.5-pro-preview-tts`, 30 suara prebuilt resmi) dapat disimpan & digunakan berdampingan. Adapter `openai.ts` siap diaktifkan pada rilis berikutnya.
 - **Target Hosting:** Vercel Serverless (Node.js runtime + Fluid Compute `maxDuration = 300` pada `/api/tts/generate`, cron harian `vercel.json` ke `/api/cron/cleanup-segments`).
 - **Rute Aplikasi Aktif:** `/login`, `/register`, `/unauthorized`, `/auth/callback`, `/studio`, `/series`, `/glossary`, `/voices`, `/history`, `/settings`.
-- **Rute API Aktif:** `/api/keys`, `/api/keys/test`, `/api/voices`, `/api/favorites`, `/api/series`, `/api/series/[id]`, `/api/series/[id]/characters`, `/api/glossary`, `/api/glossary/[id]`, `/api/projects`, `/api/projects/[id]`, `/api/tts/cache-check`, `/api/tts/preview-segment`, `/api/tts/generate` (SSE), `/api/cron/cleanup-segments`.
+- **Rute API Aktif:** `/api/bootstrap`, `/api/keys`, `/api/keys/test`, `/api/voices`, `/api/favorites`, `/api/series`, `/api/series/[id]`, `/api/series/[id]/characters`, `/api/glossary`, `/api/glossary/[id]`, `/api/projects`, `/api/projects/[id]`, `/api/tts/cache-check`, `/api/tts/preview-segment`, `/api/tts/generate` (SSE), `/api/cron/cleanup-segments`.
 
 ## Skema Kolom Database Terkini
 - `user_provider_keys(id, user_id, provider, encrypted_key, iv, auth_tag, key_hint, plan_tier, is_valid, last_checked_at, created_at, updated_at)`
@@ -153,7 +155,8 @@ Seluruh migrasi ditulis idempoten & non-destruktif (`CREATE TABLE IF NOT EXISTS`
 - Storage Bucket: `audio-files` (private, RLS prefix `{user_id}/*`, subfolder `segments/` TTL 7 hari & `finals/` permanen).
 
 ## Logika Bisnis & Formula Hitung yang Berlaku Saat Ini
-- **Content Hash Cache:** `SHA-256(JSON.stringify({ processed_text, provider, model_id, voice_id, voice_settings: sortKeys(voice_settings) }))`
+- **Content Hash Cache:** `SHA-256(JSON.stringify({ processedText, provider, modelId, voiceId, voiceSettings: sortKeys(voiceSettings), styleInstruction? }))`
+- **Format Parser Sutradara:** Mendukung `[00:01] Nama (ekspresi): dialog` (timestamp diabaikan dari bacaan, nama tokoh ter-deduplikasi bersih, `styleInstruction` diteruskan sebagai style prompt ke Gemini TTS & dipetakan aman ke audio tag ElevenLabs v3/v4, tidak mengotori `.SRT`/`.TXT`).
 - **Estimasi Biaya USD:** `(billed_chars / 1000) * model.pricePer1kCharsUsd` (`eleven_v4`: \$0.08, `eleven_v4_turbo`: \$0.04, `eleven_v3`: \$0.08, `eleven_multilingual_v2`: \$0.08, `eleven_flash_v2_5`: \$0.04, `gemini-2.5-flash-preview-tts`: \$0.01, `gemini-2.5-pro-preview-tts`: \$0.02)
 - **Durasi Frame MPEG-1 Layer 3 (44.1kHz, 128kbps):** `1152 / 44100 = 0.026122449 detik/frame (~26.1224ms/frame)`
 - **Auto-Chunking Natural Dialogue:** Maks 2.000 karakter; maks 10 `voice_id` unik per chunk (ElevenLabs) atau maks 2 `voice_id` unik per chunk (Google Gemini native multi-speaker), dipecah bersih pada batas baris dialog.
@@ -165,3 +168,4 @@ Seluruh migrasi ditulis idempoten & non-destruktif (`CREATE TABLE IF NOT EXISTS`
 - **2026-12-28 (v1.0 Blueprint):** Inisialisasi `ZettBOT.md` dan penyusunan dokumen `prd.md` 2-Zona berdasarkan PRD FINAL v3 VoxStudio + keputusan edge-case Mode Custom + fitur Preview 1 Baris & Auto-Save Draft.
 - **2026-12-28 (v1.0 Implemented):** Seluruh kode MVP VoxStudio selesai dibangun (migrasi SQL Safe Migration `001_voxstudio_init.sql`, `SETUP_SUPABASE.md`, core libs crypto/TTS/parser/glossary/normalizer/MP3 stitcher/timestamp exporter, 14 API Route Handlers + SSR whitelist middleware, serta 6 halaman utama Clean Light Mode + Sticky Audio Player) dan lulus `npx tsc --noEmit` & `npm run build` tanpa error.
 - **2026-12-29 (v1.1 Multi-Provider Gemini TTS + SQL GRANT):** Mengaktifkan penuh provider **Google Gemini TTS** (`gemini-2.5-flash-preview-tts` & `gemini-2.5-pro-preview-tts`, 30 suara resmi, preview on-demand ter-cache, konversi PCM 24kHz → MP3 44.1kHz 128kbps via `@breezystack/lamejs` tanpa FFmpeg, auto-retry 429) berdampingan dengan ElevenLabs di Pengaturan, Suara Favorit, Seri & Tokoh, dan Studio TTS; serta menyelaraskan blok `GRANT` non-destruktif pada seluruh 7 tabel di `001_voxstudio_init.sql`.
+- **2026-12-29 (v1.2 Director Script Parser + Classic Clean Colored UI/UX + Mobile Android/iOS + 0ms SWR Cache):** Upgrade parser untuk format `[00:01] Nama (ekspresi): dialog` + style prompting Gemini TTS & ElevenLabs; redesain palet klasik berwarna (`ui-ux-pro-max`: Deep Slate Navy + Royal Cobalt + Warm Amber + Emerald) dengan Mobile Bottom Tab Bar 5-tab, safe-area insets Android/iOS, touch targets ≥44px, Compact Mobile Mini-Player; serta optimasi kecepatan lewat `/api/bootstrap` single-trip + SWR `sessionStorage` cache (termasuk Riwayat) + route prefetching.

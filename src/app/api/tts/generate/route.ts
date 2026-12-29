@@ -17,6 +17,7 @@ interface PreparedSegment {
   speakerName: string;
   textContent: string;
   processedText: string;
+  styleInstruction?: string;
   voiceId: string;
   voiceName: string;
   voiceSettings: VoiceSettings;
@@ -136,6 +137,7 @@ export async function POST(request: Request) {
             modelId: input.modelId,
             voiceId: seg.voiceId,
             voiceSettings: seg.voiceSettings,
+            styleInstruction: seg.styleInstruction,
           });
 
           return {
@@ -143,6 +145,7 @@ export async function POST(request: Request) {
             speakerName: seg.speakerName,
             textContent: seg.textContent,
             processedText: applied.processedText,
+            styleInstruction: seg.styleInstruction,
             voiceId: seg.voiceId,
             voiceName: seg.voiceName || seg.voiceId,
             voiceSettings: seg.voiceSettings,
@@ -240,6 +243,7 @@ export async function POST(request: Request) {
               inputs: chunk.segments.map((s) => ({
                 voiceId: s.voiceId,
                 text: s.processedText,
+                styleInstruction: s.styleInstruction,
               })),
               voiceSettings: chunk.segments[0]?.voiceSettings,
             });
@@ -399,6 +403,7 @@ export async function POST(request: Request) {
                 voiceId: seg.voiceId,
                 modelId: input.modelId,
                 text: seg.processedText,
+                styleInstruction: seg.styleInstruction,
                 voiceSettings: seg.voiceSettings,
               });
 

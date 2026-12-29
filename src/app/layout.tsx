@@ -1,5 +1,5 @@
-import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
+import type { Metadata, Viewport } from 'next';
+import { Inter, Plus_Jakarta_Sans } from 'next/font/google';
 import './globals.css';
 import { ToastProvider } from '@/components/ui/ToastProvider';
 
@@ -8,6 +8,20 @@ const inter = Inter({
   variable: '--font-inter',
   display: 'swap',
 });
+
+const plusJakarta = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  variable: '--font-jakarta',
+  weight: ['500', '600', '700'],
+  display: 'swap',
+});
+
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#FFFFFF',
+};
 
 export const metadata: Metadata = {
   title: 'VoxStudio — AI Voice Studio Multi-Mode & Multi-Karakter',
@@ -21,8 +35,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="id" className={inter.variable}>
-      <body className="min-h-screen bg-white text-[#111827] antialiased selection:bg-[#111827] selection:text-white">
+    <html lang="id" className={`${inter.variable} ${plusJakarta.variable}`}>
+      <body className="min-h-screen bg-white text-[#0F172A] antialiased selection:bg-[#2563EB] selection:text-white">
         <ToastProvider>{children}</ToastProvider>
       </body>
     </html>

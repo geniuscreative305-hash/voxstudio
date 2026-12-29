@@ -175,10 +175,10 @@ export default function VoicesPage() {
                   setPlayingId(null);
                   setActiveProvider(p.id);
                 }}
-                className={`rounded-md px-3 py-1.5 font-medium transition ${
+                className={`min-h-[36px] rounded-md px-3 py-1.5 font-semibold transition ${
                   activeProvider === p.id
-                    ? 'bg-[#111827] text-white'
-                    : 'text-[#6B7280] hover:text-[#111827]'
+                    ? 'bg-[#2563EB] text-white'
+                    : 'text-[#64748B] hover:text-[#0F172A]'
                 }`}
               >
                 {p.label}
@@ -295,7 +295,7 @@ export default function VoicesPage() {
                     onClick={() => void handlePreview(voice)}
                     disabled={!canPreview || isLoading}
                     title="Putar preview suara"
-                    className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#111827] text-white transition hover:bg-[#1F2937] disabled:bg-[#D1D5DB]"
+                    className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-white shadow-xs transition hover:bg-[#1D4ED8] disabled:bg-[#CBD5E1]"
                   >
                     {isLoading ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />

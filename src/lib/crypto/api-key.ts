@@ -78,8 +78,9 @@ export function computeSegmentContentHash(params: {
   modelId: string;
   voiceId: string;
   voiceSettings: VoiceSettings;
+  styleInstruction?: string;
 }): string {
-  const canonical = stableStringify({
+  const payload: Record<string, unknown> = {
     processedText: params.processedText.trim(),
     provider: params.provider,
     modelId: params.modelId,
@@ -91,7 +92,12 @@ export function computeSegmentContentHash(params: {
       style: Number(params.voiceSettings.style.toFixed(2)),
       language_code: params.voiceSettings.language_code || 'id',
     },
-  });
+  };
 
+  if (params.styleInstruction?.trim()) {
+    payload.styleInstruction = params.styleInstruction.trim().toLowerCase();
+  }
+
+  const canonical = stableStringify(payload);
   return crypto.createHash('sha256').update(canonical, 'utf8').digest('hex');
 }

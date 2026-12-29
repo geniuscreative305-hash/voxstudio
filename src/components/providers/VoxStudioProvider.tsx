@@ -30,9 +30,22 @@ interface StudioLoadRequest {
   nonce: number;
 }
 
+interface BootstrapCachePayload {
+  keys: UserProviderKeyRecord[];
+  subscription: ProviderSubscriptionInfo | null;
+  voicesByProvider: Record<ProviderId, CatalogVoice[]>;
+  favoritesByProvider: Record<ProviderId, FavoriteVoiceRecord[]>;
+  seriesList: SeriesRecord[];
+  glossaryRules: GlossaryRuleRecord[];
+  recentProjects: ProjectRecord[];
+  recentProjectsTotal: number;
+  cachedAt: number;
+}
+
 interface VoxStudioContextValue {
   userEmail: string;
   userId: string;
+  bootstrapped: boolean;
   keys: UserProviderKeyRecord[];
   subscription: ProviderSubscriptionInfo | null;
   subscriptionLoading: boolean;
@@ -47,6 +60,9 @@ interface VoxStudioContextValue {
   seriesLoading: boolean;
   glossaryRules: GlossaryRuleRecord[];
   glossaryLoading: boolean;
+  recentProjects: ProjectRecord[];
+  recentProjectsTotal: number;
+  recentProjectsLoading: boolean;
   activePlayer: ActivePlayerState;
   studioLoadRequest: StudioLoadRequest | null;
   historyRefreshNonce: number;
@@ -54,6 +70,10 @@ interface VoxStudioContextValue {
   refreshVoices: (force?: boolean, provider?: ProviderId) => Promise<void>;
   refreshSeries: () => Promise<void>;
   refreshGlossary: () => Promise<void>;
+  refreshRecentProjects: () => Promise<void>;
+  prependProjectToHistory: (project: ProjectRecord) => void;
+  patchCachedProject: (projectId: string, patch: Partial<ProjectRecord>) => void;
+  removeCachedProject: (projectId: string) => void;
   toggleFavoriteVoice: (voice: CatalogVoice) => Promise<void>;
   setSeriesList: React.Dispatch<React.SetStateAction<SeriesRecord[]>>;
   setGlossaryRules: React.Dispatch<React.SetStateAction<GlossaryRuleRecord[]>>;
@@ -75,7 +95,9 @@ export function VoxStudioProvider({
   children: React.ReactNode;
 }) {
   const { showToast } = useToast();
+  const cacheKey = `voxstudio_swr_v1_${userId}`;
 
+  const [bootstrapped, setBootstrapped] = useState(false);
   const [keys, setKeys] = useState<UserProviderKeyRecord[]>([]);
   const [subscription, setSubscription] = useState<ProviderSubscriptionInfo | null>(null);
   const [subscriptionLoading, setSubscriptionLoading] = useState(true);
@@ -101,6 +123,10 @@ export function VoxStudioProvider({
   const [glossaryRules, setGlossaryRules] = useState<GlossaryRuleRecord[]>([]);
   const [glossaryLoading, setGlossaryLoading] = useState(true);
 
+  const [recentProjects, setRecentProjects] = useState<ProjectRecord[]>([]);
+  const [recentProjectsTotal, setRecentProjectsTotal] = useState(0);
+  const [recentProjectsLoading, setRecentProjectsLoading] = useState(true);
+
   const [activePlayer, setActivePlayer] = useState<ActivePlayerState>({
     project: null,
     autoPlayNonce: 0,
@@ -113,42 +139,73 @@ export function VoxStudioProvider({
     [keys]
   );
 
-  const refreshKeysAndQuota = useCallback(async (provider: ProviderId = 'elevenlabs') => {
-    setSubscriptionLoading(true);
+  // 1. Hydrate instan 0ms dari sessionStorage (Stale-While-Revalidate)
+  useEffect(() => {
     try {
-      const keysRes = await fetch('/api/keys', { cache: 'no-store' });
-      if (keysRes.ok) {
-        const keysData = (await keysRes.json()) as { keys: UserProviderKeyRecord[] };
-        const fetchedKeys = keysData.keys ?? [];
-        setKeys(fetchedKeys);
-
-        const hasEleven = fetchedKeys.some((k) => k.provider === 'elevenlabs');
-        const targetForQuota = provider === 'elevenlabs' && hasEleven ? 'elevenlabs' : hasEleven ? 'elevenlabs' : null;
-
-        if (targetForQuota) {
-          const testRes = await fetch('/api/keys/test', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ provider: targetForQuota }),
-          });
-          if (testRes.ok) {
-            const testData = (await testRes.json()) as {
-              subscription?: ProviderSubscriptionInfo;
-            };
-            setSubscription(testData.subscription ?? null);
-          } else {
-            setSubscription(null);
-          }
-        } else {
-          setSubscription(null);
-        }
+      const raw = sessionStorage.getItem(cacheKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<BootstrapCachePayload>;
+      if (parsed.keys) setKeys(parsed.keys);
+      if (parsed.subscription !== undefined) {
+        setSubscription(parsed.subscription);
+        setSubscriptionLoading(false);
       }
+      if (parsed.voicesByProvider) {
+        setVoicesByProvider(parsed.voicesByProvider);
+        if (parsed.voicesByProvider.elevenlabs?.length) loadedProvidersRef.current.add('elevenlabs');
+        if (parsed.voicesByProvider.gemini?.length) loadedProvidersRef.current.add('gemini');
+      }
+      if (parsed.favoritesByProvider) setFavoritesByProvider(parsed.favoritesByProvider);
+      if (parsed.seriesList) {
+        setSeriesList(parsed.seriesList);
+        setSeriesLoading(false);
+      }
+      if (parsed.glossaryRules) {
+        setGlossaryRules(parsed.glossaryRules);
+        setGlossaryLoading(false);
+      }
+      if (parsed.recentProjects) {
+        setRecentProjects(parsed.recentProjects);
+        setRecentProjectsTotal(parsed.recentProjectsTotal ?? parsed.recentProjects.length);
+        setRecentProjectsLoading(false);
+      }
+      setBootstrapped(true);
     } catch {
-      // silent background check
-    } finally {
-      setSubscriptionLoading(false);
+      // ignore corrupted session cache
     }
-  }, []);
+  }, [cacheKey]);
+
+  // 2. Mirror otomatis state terkini ke sessionStorage agar reload / pindah menu selalu 0ms
+  useEffect(() => {
+    if (!bootstrapped) return;
+    try {
+      const payload: BootstrapCachePayload = {
+        keys,
+        subscription,
+        voicesByProvider,
+        favoritesByProvider,
+        seriesList,
+        glossaryRules,
+        recentProjects,
+        recentProjectsTotal,
+        cachedAt: Date.now(),
+      };
+      sessionStorage.setItem(cacheKey, JSON.stringify(payload));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [
+    bootstrapped,
+    cacheKey,
+    keys,
+    subscription,
+    voicesByProvider,
+    favoritesByProvider,
+    seriesList,
+    glossaryRules,
+    recentProjects,
+    recentProjectsTotal,
+  ]);
 
   const refreshVoices = useCallback(
     async (force = false, provider: ProviderId = 'elevenlabs') => {
@@ -166,10 +223,12 @@ export function VoxStudioProvider({
           ...prev,
           [provider]: data.voices ?? [],
         }));
-        setFavoritesByProvider((prev) => ({
-          ...prev,
-          [provider]: data.favorites ?? [],
-        }));
+        if (data.favorites) {
+          setFavoritesByProvider((prev) => ({
+            ...prev,
+            [provider]: data.favorites ?? [],
+          }));
+        }
         if (data.voices && data.voices.length > 0) {
           loadedProvidersRef.current.add(provider);
         }
@@ -182,8 +241,41 @@ export function VoxStudioProvider({
     []
   );
 
+  const refreshKeysAndQuota = useCallback(async (provider: ProviderId = 'elevenlabs') => {
+    try {
+      const keysRes = await fetch('/api/keys', { cache: 'no-store' });
+      if (keysRes.ok) {
+        const keysData = (await keysRes.json()) as { keys: UserProviderKeyRecord[] };
+        const fetchedKeys = keysData.keys ?? [];
+        setKeys(fetchedKeys);
+
+        const hasEleven = fetchedKeys.some((k) => k.provider === 'elevenlabs');
+        if (hasEleven && (provider === 'elevenlabs' || hasEleven)) {
+          const testRes = await fetch('/api/keys/test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ provider: 'elevenlabs' }),
+          });
+          if (testRes.ok) {
+            const testData = (await testRes.json()) as {
+              subscription?: ProviderSubscriptionInfo;
+            };
+            setSubscription(testData.subscription ?? null);
+          } else {
+            setSubscription(null);
+          }
+        } else {
+          setSubscription(null);
+        }
+      }
+    } catch {
+      // silent
+    } finally {
+      setSubscriptionLoading(false);
+    }
+  }, []);
+
   const refreshSeries = useCallback(async () => {
-    setSeriesLoading(true);
     try {
       const res = await fetch('/api/series', { cache: 'no-store' });
       if (res.ok) {
@@ -196,7 +288,6 @@ export function VoxStudioProvider({
   }, []);
 
   const refreshGlossary = useCallback(async () => {
-    setGlossaryLoading(true);
     try {
       const res = await fetch('/api/glossary', { cache: 'no-store' });
       if (res.ok) {
@@ -208,15 +299,120 @@ export function VoxStudioProvider({
     }
   }, []);
 
+  const refreshRecentProjects = useCallback(async () => {
+    try {
+      const res = await fetch('/api/projects?limit=15&offset=0', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as { projects: ProjectRecord[]; total: number };
+        setRecentProjects(data.projects ?? []);
+        setRecentProjectsTotal(data.total ?? 0);
+      }
+    } finally {
+      setRecentProjectsLoading(false);
+    }
+  }, []);
+
+  // 3. Single-Trip /api/bootstrap untuk revalidasi cepat seluruh data dalam 1 roundtrip!
   useEffect(() => {
-    void Promise.all([
-      refreshKeysAndQuota('elevenlabs'),
-      refreshVoices(false, 'elevenlabs'),
-      refreshVoices(false, 'gemini'),
-      refreshSeries(),
-      refreshGlossary(),
-    ]);
-  }, [refreshKeysAndQuota, refreshVoices, refreshSeries, refreshGlossary]);
+    let active = true;
+    async function runBootstrap() {
+      try {
+        const res = await fetch('/api/bootstrap', { cache: 'no-store' });
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as {
+          keys: UserProviderKeyRecord[];
+          favorites: FavoriteVoiceRecord[];
+          series: SeriesRecord[];
+          glossary: GlossaryRuleRecord[];
+          geminiVoices: CatalogVoice[];
+          recentProjects: ProjectRecord[];
+          recentProjectsTotal: number;
+        };
+
+        const groupedFavs: Record<ProviderId, FavoriteVoiceRecord[]> = {
+          elevenlabs: [],
+          gemini: [],
+          openai: [],
+        };
+        for (const fav of data.favorites ?? []) {
+          if (groupedFavs[fav.provider]) {
+            groupedFavs[fav.provider].push(fav);
+          }
+        }
+
+        setKeys(data.keys ?? []);
+        setFavoritesByProvider(groupedFavs);
+        setSeriesList(data.series ?? []);
+        setGlossaryRules(data.glossary ?? []);
+        setRecentProjects(data.recentProjects ?? []);
+        setRecentProjectsTotal(data.recentProjectsTotal ?? 0);
+        setVoicesByProvider((prev) => ({
+          ...prev,
+          gemini: data.geminiVoices ?? prev.gemini,
+        }));
+        loadedProvidersRef.current.add('gemini');
+        setSeriesLoading(false);
+        setGlossaryLoading(false);
+        setRecentProjectsLoading(false);
+        setBootstrapped(true);
+
+        // Muat katalog & kuota ElevenLabs di latar belakang hanya jika API key ElevenLabs ada
+        const hasEleven = (data.keys ?? []).some((k) => k.provider === 'elevenlabs');
+        if (hasEleven) {
+          void Promise.all([
+            refreshVoices(false, 'elevenlabs'),
+            (async () => {
+              try {
+                const testRes = await fetch('/api/keys/test', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ provider: 'elevenlabs' }),
+                });
+                if (testRes.ok && active) {
+                  const testData = (await testRes.json()) as {
+                    subscription?: ProviderSubscriptionInfo;
+                  };
+                  setSubscription(testData.subscription ?? null);
+                }
+              } finally {
+                if (active) setSubscriptionLoading(false);
+              }
+            })(),
+          ]);
+        } else {
+          setSubscription(null);
+          setSubscriptionLoading(false);
+        }
+      } catch {
+        if (active) {
+          setSeriesLoading(false);
+          setGlossaryLoading(false);
+          setRecentProjectsLoading(false);
+          setSubscriptionLoading(false);
+        }
+      }
+    }
+    void runBootstrap();
+    return () => {
+      active = false;
+    };
+  }, [refreshVoices]);
+
+  const prependProjectToHistory = useCallback((project: ProjectRecord) => {
+    setRecentProjects((prev) => [project, ...prev.filter((p) => p.id !== project.id)].slice(0, 20));
+    setRecentProjectsTotal((t) => t + 1);
+  }, []);
+
+  const patchCachedProject = useCallback((projectId: string, patch: Partial<ProjectRecord>) => {
+    setRecentProjects((prev) =>
+      prev.map((p) => (p.id === projectId ? { ...p, ...patch } : p))
+    );
+  }, []);
+
+  const removeCachedProject = useCallback((projectId: string) => {
+    setRecentProjects((prev) => prev.filter((p) => p.id !== projectId));
+    setRecentProjectsTotal((t) => Math.max(0, t - 1));
+  }, []);
 
   // Optimistic UI toggle suara favorit per provider
   const toggleFavoriteVoice = useCallback(
@@ -288,6 +484,12 @@ export function VoxStudioProvider({
   );
 
   const playProject = useCallback(async (project: ProjectRecord, autoPlay = true) => {
+    // Tampilkan instan di player dulu agar 0ms responsif, lalu lengkapi segmen jika perlu
+    setActivePlayer((prev) => ({
+      project,
+      autoPlayNonce: autoPlay ? prev.autoPlayNonce + 1 : prev.autoPlayNonce,
+    }));
+
     if (!project.segments || !project.signed_audio_url) {
       try {
         const res = await fetch(`/api/projects/${project.id}`, { cache: 'no-store' });
@@ -295,19 +497,16 @@ export function VoxStudioProvider({
           const data = (await res.json()) as { project: ProjectRecord };
           setActivePlayer((prev) => ({
             project: data.project,
-            autoPlayNonce: autoPlay ? prev.autoPlayNonce + 1 : prev.autoPlayNonce,
+            autoPlayNonce:
+              !project.signed_audio_url && autoPlay
+                ? prev.autoPlayNonce + 1
+                : prev.autoPlayNonce,
           }));
-          return;
         }
       } catch {
-        // fallback ke objek proyek yang ada
+        // ignore
       }
     }
-
-    setActivePlayer((prev) => ({
-      project,
-      autoPlayNonce: autoPlay ? prev.autoPlayNonce + 1 : prev.autoPlayNonce,
-    }));
   }, []);
 
   const updateActiveProjectMeta = useCallback((patch: Partial<ProjectRecord>) => {
@@ -333,6 +532,7 @@ export function VoxStudioProvider({
       value={{
         userEmail,
         userId,
+        bootstrapped,
         keys,
         subscription,
         subscriptionLoading,
@@ -347,6 +547,9 @@ export function VoxStudioProvider({
         seriesLoading,
         glossaryRules,
         glossaryLoading,
+        recentProjects,
+        recentProjectsTotal,
+        recentProjectsLoading,
         activePlayer,
         studioLoadRequest,
         historyRefreshNonce,
@@ -354,6 +557,10 @@ export function VoxStudioProvider({
         refreshVoices,
         refreshSeries,
         refreshGlossary,
+        refreshRecentProjects,
+        prependProjectToHistory,
+        patchCachedProject,
+        removeCachedProject,
         toggleFavoriteVoice,
         setSeriesList,
         setGlossaryRules,

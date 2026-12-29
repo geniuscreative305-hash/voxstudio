@@ -94,6 +94,7 @@ export const renderSegmentInputSchema = z.object({
   orderIndex: z.number().int().min(0),
   speakerName: z.string().trim().min(1).max(80),
   textContent: z.string().trim().min(1).max(100_000),
+  styleInstruction: z.string().trim().max(240).optional(),
   voiceId: z.string().trim().min(1).max(120),
   voiceName: z.string().trim().max(160).optional(),
   voiceSettings: voiceSettingsSchema,
@@ -120,6 +121,7 @@ export const previewSegmentSchema = z.object({
   modelId: z.string().trim().min(1).max(80),
   voiceId: z.string().trim().min(1).max(120),
   textContent: z.string().trim().min(1).max(5_000),
+  styleInstruction: z.string().trim().max(240).optional(),
   useGlossary: z.boolean().default(true),
   voiceSettings: voiceSettingsSchema,
 });
@@ -134,6 +136,7 @@ export const cacheCheckSchema = z.object({
       z.object({
         orderIndex: z.number().int().min(0),
         textContent: z.string().trim().min(1),
+        styleInstruction: z.string().trim().max(240).optional(),
         voiceId: z.string().trim().min(1),
         voiceSettings: voiceSettingsSchema,
       })

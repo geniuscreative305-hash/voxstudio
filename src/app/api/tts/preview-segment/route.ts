@@ -31,8 +31,16 @@ export async function POST(request: Request) {
     );
   }
 
-  const { seriesId, provider, modelId, voiceId, textContent, useGlossary, voiceSettings } =
-    parsed.data;
+  const {
+    seriesId,
+    provider,
+    modelId,
+    voiceId,
+    textContent,
+    styleInstruction,
+    useGlossary,
+    voiceSettings,
+  } = parsed.data;
 
   const adapter = getTTSProvider(provider);
   if (!adapter.isAvailable) {
@@ -62,6 +70,7 @@ export async function POST(request: Request) {
     modelId,
     voiceId,
     voiceSettings,
+    styleInstruction,
   });
 
   const segmentPath = `${user.id}/segments/${contentHash}.mp3`;
@@ -111,6 +120,7 @@ export async function POST(request: Request) {
       voiceId,
       modelId,
       text: applied.processedText,
+      styleInstruction,
       voiceSettings,
     });
 

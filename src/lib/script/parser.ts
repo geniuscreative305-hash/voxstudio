@@ -5,16 +5,16 @@ import type {
 } from '@/types/database';
 
 export const CHARACTER_COLORS = [
-  '#111827', // Narator / Charcoal
-  '#2563EB', // Royal Blue
-  '#059669', // Emerald
-  '#D97706', // Amber
-  '#7C3AED', // Violet
+  '#0F172A', // Deep Slate Navy (Narator)
+  '#2563EB', // Royal Cobalt
+  '#059669', // Studio Emerald
+  '#D97706', // Warm Amber
+  '#7C3AED', // Classic Violet
   '#DC2626', // Crimson
-  '#0891B2', // Cyan
-  '#DB2777', // Pink
-  '#4F46E5', // Indigo
-  '#65A30D', // Lime
+  '#0891B2', // Ocean Teal
+  '#DB2777', // Berry Rose
+  '#4F46E5', // Deep Indigo
+  '#65A30D', // Olive Green
 ] as const;
 
 export const NARRATOR_NAME = 'Narator';
@@ -38,37 +38,68 @@ export interface ParseScriptResult {
 
 const URL_START_REGEX = /^https?:\/\//i;
 const TIME_COLON_REGEX = /\d:\d/;
+// Awalan timestamp skrip seperti [00:01], [01:28], [00:01:28], atau (00:01)
+const LEADING_TIMESTAMP_REGEX = /^[\[(](\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?)[\])]\s*/;
 
-/**
- * Deteksi label tokoh valid di awal baris.
- * Contoh valid: "Dede: Ayo main!", "Mang Riri: Sebentar ya.", "[Fikri]: Boleh!"
- * Contoh BUKAN label: "Jam 10:30 kita berangkat", "10:30 pagi", "https://contoh.id"
- */
-export function extractSpeakerLabel(line: string): {
+export interface ExtractedSpeakerLine {
   speaker: string;
   text: string;
-} | null {
-  const trimmed = line.trim();
-  if (!trimmed || URL_START_REGEX.test(trimmed)) return null;
+  sourceTimestamp?: string;
+  styleInstruction?: string;
+}
 
-  const colonIdx = trimmed.indexOf(':');
-  if (colonIdx <= 0 || colonIdx > 36) return null;
+/**
+ * Deteksi label tokoh valid di awal baris, termasuk format sutradara:
+ * - "Dede: Ayo main!"
+ * - "[Fikri]: Boleh!"
+ * - "[00:01] Roky (Narator, tenang, pelan): Di sekolah, semua orang mengira aku lemah."
+ * - "Andi (mengejek, tertawa sinis): Hahaha! Jalan pakai mata dong!"
+ * Tetap menolak kalimat biasa seperti "Jam 10:30 kita berangkat" atau "https://contoh.id".
+ */
+export function extractSpeakerLabel(line: string): ExtractedSpeakerLine | null {
+  let working = line.trim();
+  if (!working || URL_START_REGEX.test(working)) return null;
+
+  // 1. Ambil awalan timestamp opsional [00:01] agar tidak mengganggu pencarian titik dua label tokoh
+  let sourceTimestamp: string | undefined;
+  const tsMatch = working.match(LEADING_TIMESTAMP_REGEX);
+  if (tsMatch) {
+    sourceTimestamp = tsMatch[1];
+    working = working.slice(tsMatch[0].length).trim();
+  }
+
+  if (!working || URL_START_REGEX.test(working)) return null;
+
+  const colonIdx = working.indexOf(':');
+  // Izinkan header lebih panjang jika memuat arahan ekspresi dalam tanda kurung (...)
+  if (colonIdx <= 0 || colonIdx > 140) return null;
 
   // Cek apakah titik dua bagian dari jam (angka sebelum & sesudah titik dua, mis. "Jam 10:30")
-  const aroundColon = trimmed.slice(Math.max(0, colonIdx - 1), colonIdx + 2);
+  const aroundColon = working.slice(Math.max(0, colonIdx - 1), colonIdx + 2);
   if (TIME_COLON_REGEX.test(aroundColon)) {
     return null;
   }
 
-  let rawLabel = trimmed.slice(0, colonIdx).trim();
-  let rest = trimmed.slice(colonIdx + 1).trim();
+  let rawLabel = working.slice(0, colonIdx).trim();
+  let rest = working.slice(colonIdx + 1).trim();
+
+  if (!rawLabel || !rest) return null;
+
+  // 2. Pisahkan arahan ekspresi/gaya opsional dalam tanda kurung di belakang nama tokoh:
+  //    Contoh: "Roky (Narator, tenang, pelan)" -> speaker="Roky", styleInstruction="Narator, tenang, pelan"
+  let styleInstruction: string | undefined;
+  const styleMatch = rawLabel.match(/^(.+?)\s*\(([^()]{1,120})\)\s*$/);
+  if (styleMatch) {
+    rawLabel = styleMatch[1].trim();
+    styleInstruction = styleMatch[2].trim();
+  }
 
   // Dukung variasi [Nama]: dialog
   if (rawLabel.startsWith('[') && rawLabel.endsWith(']')) {
     rawLabel = rawLabel.slice(1, -1).trim();
   }
 
-  if (!rawLabel || !rest) return null;
+  if (!rawLabel || rawLabel.length > 36) return null;
 
   // Tolak jika label murni angka atau terlalu banyak kata (> 4 kata bukan nama tokoh)
   if (/^\d+$/.test(rawLabel)) return null;
@@ -80,17 +111,18 @@ export function extractSpeakerLabel(line: string): {
     return null;
   }
 
-  // Tolak frasa pengantar kalimat umum yang bukan tokoh (mis. "Catatan:", "Jam 10")
+  // Tolak frasa jam seperti "Jam 10" atau "Pukul 08"
   if (/^(jam|pukul)\s+\d+$/i.test(rawLabel)) {
     return null;
   }
 
-  // Hapus tanda kutip pembungkus luar jika rapi berpasangan
   rest = stripOuterQuotes(rest);
 
   return {
     speaker: rawLabel,
     text: rest,
+    sourceTimestamp,
+    styleInstruction,
   };
 }
 
@@ -126,7 +158,9 @@ export function cleanScriptFormat(rawScript: string, mode: ProjectMode): string 
 
     const extracted = extractSpeakerLabel(collapsed);
     if (extracted) {
-      cleaned.push(`${extracted.speaker}: ${extracted.text}`);
+      const tsPrefix = extracted.sourceTimestamp ? `[${extracted.sourceTimestamp}] ` : '';
+      const styleSuffix = extracted.styleInstruction ? ` (${extracted.styleInstruction})` : '';
+      cleaned.push(`${tsPrefix}${extracted.speaker}${styleSuffix}: ${extracted.text}`);
     } else {
       cleaned.push(stripOuterQuotes(collapsed));
     }
@@ -175,7 +209,6 @@ export function parseScript(params: {
       .map((l) => l.trim())
       .filter((l) => l.length > 0);
 
-    // Kanonisasi nama tokoh agar "Dede" dan "dede" selalu memakai ejaan pertama yang muncul
     const canonicalNameMap = new Map<string, string>();
     const resolveCanonical = (name: string): string => {
       const key = name.toLowerCase();
@@ -200,6 +233,8 @@ export function parseScript(params: {
             speakerName: speaker,
             isNarrator: speaker === NARRATOR_NAME,
             textContent: extracted.text,
+            sourceTimestamp: extracted.sourceTimestamp,
+            styleInstruction: extracted.styleInstruction,
             pauseAfterMs: defaultPauseMs,
           });
         } else {
@@ -220,6 +255,8 @@ export function parseScript(params: {
             speakerName: speaker,
             isNarrator: speaker === NARRATOR_NAME,
             textContent: extracted.text,
+            sourceTimestamp: extracted.sourceTimestamp,
+            styleInstruction: extracted.styleInstruction,
             pauseAfterMs: defaultPauseMs,
           });
         } else if (unlabeledBehavior === 'merge' && segments.length > 0) {
@@ -244,7 +281,6 @@ export function parseScript(params: {
     }
   }
 
-  // Re-index order dan bangun daftar tokoh unik ter-deduplikasi
   const speakerMap = new Map<string, DetectedSpeaker>();
   let colorCursor = 1;
   let totalChars = 0;
@@ -281,7 +317,6 @@ export function parseScript(params: {
     }
   });
 
-  // Pastikan Narator berada paling atas jika ada
   const speakers = Array.from(speakerMap.values()).sort((a, b) => {
     if (a.isNarrator && !b.isNarrator) return -1;
     if (!a.isNarrator && b.isNarrator) return 1;
@@ -310,12 +345,6 @@ export interface DialogueChunk<T extends ChunkableSegment> {
   uniqueVoiceCount: number;
 }
 
-/**
- * Auto-Chunking Adegan untuk ElevenLabs Text to Dialogue API:
- * Memecah naskah bersih pada batas baris dialog agar tiap adegan aman:
- * - Maksimal 2.000 karakter
- * - Maksimal 10 voice_id unik
- */
 export function chunkDialogueSegments<T extends ChunkableSegment>(
   segments: T[],
   maxChars = 2000,
@@ -369,19 +398,19 @@ export const QUICK_START_SAMPLES = {
 
 Dede: Ayo, kita main petak umpet sebelum jam 10:30!
 Fikri: Boleh. Tapi siapa yang jaga duluan nih?
-Dede: [laughs] Kamu aja ya, Fikri! Hitung sampai sepuluh yang bener, jangan baru sepuluh udah nyari.
-Mang Riri: Hati-hati ya anak-anak, jangan lari ke dekat kolam.
+Dede (antusias, tertawa): Kamu aja ya, Fikri! Hitung sampai sepuluh yang bener, jangan baru sepuluh udah nyari.
+Mang Riri (hangat, menasihati): Hati-hati ya anak-anak, jangan lari ke dekat kolam.
 
 Mendengar pesan Mang Riri, mereka mengangguk kompak lalu segera berlari mencari tempat persembunyian terbaik.`,
   },
   custom_dialog: {
-    label: 'Contoh Dialog 2 Orang',
+    label: 'Contoh Dialog + Ekspresi',
     mode: 'custom_dialog' as ProjectMode,
-    title: 'Obrolan Santai Kopi Sore',
-    script: `Saya: Hai, apa kabar bro? Lama banget nggak kelihatan.
-Dia: Hai bro, alhamdulillah baik! Lagi sibuk bikin serial animasi baru nih.
-Saya: [curious] Wah, serius? Pakai pengisi suara berapa orang tuh?
-Dia: Lumayan banyak, ada lima karakter. Makanya sekarang pakai VoxStudio biar suaranya selalu konsisten tiap episode.`,
+    title: 'Si Pendiam tapi Kuat',
+    script: `[00:01] Roky (Narator, tenang, pelan): Di sekolah, semua orang mengira aku lemah.
+[00:07] Andi (mengejek, tertawa sinis): Hahaha! Jalan pakai mata dong, penakut!
+[00:12] Dimas (kesal, nada tinggi): Eh, keterlaluan banget kamu, Di!
+[00:18] Roky (pelan, menenangkan): Udah, Dim. Biarin aja.`,
   },
   single: {
     label: 'Contoh VO Tunggal',

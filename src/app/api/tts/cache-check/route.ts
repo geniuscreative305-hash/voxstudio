@@ -54,6 +54,7 @@ export async function POST(request: Request) {
       modelId,
       voiceId: seg.voiceId,
       voiceSettings: seg.voiceSettings,
+      styleInstruction: seg.styleInstruction,
     });
     return {
       orderIndex: seg.orderIndex,
