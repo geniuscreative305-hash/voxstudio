@@ -37,9 +37,12 @@ interface VoxStudioContextValue {
   subscription: ProviderSubscriptionInfo | null;
   subscriptionLoading: boolean;
   voices: CatalogVoice[];
+  voicesByProvider: Record<ProviderId, CatalogVoice[]>;
   voicesLoading: boolean;
   hasApiKey: boolean;
+  hasKeyForProvider: (provider: ProviderId) => boolean;
   favorites: FavoriteVoiceRecord[];
+  favoritesByProvider: Record<ProviderId, FavoriteVoiceRecord[]>;
   seriesList: SeriesRecord[];
   seriesLoading: boolean;
   glossaryRules: GlossaryRuleRecord[];
@@ -48,7 +51,7 @@ interface VoxStudioContextValue {
   studioLoadRequest: StudioLoadRequest | null;
   historyRefreshNonce: number;
   refreshKeysAndQuota: (provider?: ProviderId) => Promise<void>;
-  refreshVoices: (force?: boolean) => Promise<void>;
+  refreshVoices: (force?: boolean, provider?: ProviderId) => Promise<void>;
   refreshSeries: () => Promise<void>;
   refreshGlossary: () => Promise<void>;
   toggleFavoriteVoice: (voice: CatalogVoice) => Promise<void>;
@@ -77,11 +80,20 @@ export function VoxStudioProvider({
   const [subscription, setSubscription] = useState<ProviderSubscriptionInfo | null>(null);
   const [subscriptionLoading, setSubscriptionLoading] = useState(true);
 
-  const [voices, setVoices] = useState<CatalogVoice[]>([]);
+  const [voicesByProvider, setVoicesByProvider] = useState<Record<ProviderId, CatalogVoice[]>>({
+    elevenlabs: [],
+    gemini: [],
+    openai: [],
+  });
+  const [favoritesByProvider, setFavoritesByProvider] = useState<
+    Record<ProviderId, FavoriteVoiceRecord[]>
+  >({
+    elevenlabs: [],
+    gemini: [],
+    openai: [],
+  });
   const [voicesLoading, setVoicesLoading] = useState(false);
-  const [hasApiKey, setHasApiKey] = useState(false);
-  const [favorites, setFavorites] = useState<FavoriteVoiceRecord[]>([]);
-  const voicesLoadedRef = useRef(false);
+  const loadedProvidersRef = useRef<Set<ProviderId>>(new Set());
 
   const [seriesList, setSeriesList] = useState<SeriesRecord[]>([]);
   const [seriesLoading, setSeriesLoading] = useState(true);
@@ -96,21 +108,28 @@ export function VoxStudioProvider({
   const [studioLoadRequest, setStudioLoadRequest] = useState<StudioLoadRequest | null>(null);
   const [historyRefreshNonce, setHistoryRefreshNonce] = useState(0);
 
+  const hasKeyForProvider = useCallback(
+    (provider: ProviderId) => keys.some((k) => k.provider === provider),
+    [keys]
+  );
+
   const refreshKeysAndQuota = useCallback(async (provider: ProviderId = 'elevenlabs') => {
     setSubscriptionLoading(true);
     try {
       const keysRes = await fetch('/api/keys', { cache: 'no-store' });
       if (keysRes.ok) {
         const keysData = (await keysRes.json()) as { keys: UserProviderKeyRecord[] };
-        setKeys(keysData.keys ?? []);
-        const hasKey = (keysData.keys ?? []).some((k) => k.provider === provider);
-        setHasApiKey(hasKey);
+        const fetchedKeys = keysData.keys ?? [];
+        setKeys(fetchedKeys);
 
-        if (hasKey) {
+        const hasEleven = fetchedKeys.some((k) => k.provider === 'elevenlabs');
+        const targetForQuota = provider === 'elevenlabs' && hasEleven ? 'elevenlabs' : hasEleven ? 'elevenlabs' : null;
+
+        if (targetForQuota) {
           const testRes = await fetch('/api/keys/test', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ provider }),
+            body: JSON.stringify({ provider: targetForQuota }),
           });
           if (testRes.ok) {
             const testData = (await testRes.json()) as {
@@ -131,28 +150,37 @@ export function VoxStudioProvider({
     }
   }, []);
 
-  const refreshVoices = useCallback(async (force = false) => {
-    if (voicesLoadedRef.current && !force) return;
-    setVoicesLoading(true);
-    try {
-      const res = await fetch('/api/voices?provider=elevenlabs', { cache: 'no-store' });
-      const data = (await res.json()) as {
-        voices?: CatalogVoice[];
-        favorites?: FavoriteVoiceRecord[];
-        hasApiKey?: boolean;
-      };
-      setVoices(data.voices ?? []);
-      setFavorites(data.favorites ?? []);
-      setHasApiKey(Boolean(data.hasApiKey));
-      if (data.voices && data.voices.length > 0) {
-        voicesLoadedRef.current = true;
+  const refreshVoices = useCallback(
+    async (force = false, provider: ProviderId = 'elevenlabs') => {
+      if (loadedProvidersRef.current.has(provider) && !force) return;
+      setVoicesLoading(true);
+      try {
+        const res = await fetch(`/api/voices?provider=${encodeURIComponent(provider)}`, {
+          cache: 'no-store',
+        });
+        const data = (await res.json()) as {
+          voices?: CatalogVoice[];
+          favorites?: FavoriteVoiceRecord[];
+        };
+        setVoicesByProvider((prev) => ({
+          ...prev,
+          [provider]: data.voices ?? [],
+        }));
+        setFavoritesByProvider((prev) => ({
+          ...prev,
+          [provider]: data.favorites ?? [],
+        }));
+        if (data.voices && data.voices.length > 0) {
+          loadedProvidersRef.current.add(provider);
+        }
+      } catch {
+        // ignore
+      } finally {
+        setVoicesLoading(false);
       }
-    } catch {
-      // ignore
-    } finally {
-      setVoicesLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   const refreshSeries = useCallback(async () => {
     setSeriesLoading(true);
@@ -183,56 +211,59 @@ export function VoxStudioProvider({
   useEffect(() => {
     void Promise.all([
       refreshKeysAndQuota('elevenlabs'),
-      refreshVoices(false),
+      refreshVoices(false, 'elevenlabs'),
+      refreshVoices(false, 'gemini'),
       refreshSeries(),
       refreshGlossary(),
     ]);
   }, [refreshKeysAndQuota, refreshVoices, refreshSeries, refreshGlossary]);
 
-  // Optimistic UI toggle suara favorit
+  // Optimistic UI toggle suara favorit per provider
   const toggleFavoriteVoice = useCallback(
     async (voice: CatalogVoice) => {
-      const existing = favorites.find(
-        (f) => f.provider === voice.provider && f.voice_id === voice.voice_id
-      );
-      const prevFavorites = favorites;
+      const provider = voice.provider;
+      const currentList = favoritesByProvider[provider] ?? [];
+      const existing = currentList.find((f) => f.voice_id === voice.voice_id);
+      const prevFavorites = currentList;
 
       if (existing) {
-        setFavorites((prev) =>
-          prev.filter(
-            (f) => !(f.provider === voice.provider && f.voice_id === voice.voice_id)
-          )
-        );
+        setFavoritesByProvider((prev) => ({
+          ...prev,
+          [provider]: (prev[provider] ?? []).filter((f) => f.voice_id !== voice.voice_id),
+        }));
         try {
           const res = await fetch(
             `/api/favorites?provider=${encodeURIComponent(
-              voice.provider
+              provider
             )}&voice_id=${encodeURIComponent(voice.voice_id)}`,
             { method: 'DELETE' }
           );
           if (!res.ok) throw new Error('Gagal menghapus favorit.');
         } catch {
-          setFavorites(prevFavorites);
+          setFavoritesByProvider((prev) => ({ ...prev, [provider]: prevFavorites }));
           showToast({ type: 'error', title: 'Gagal menghapus suara favorit' });
         }
       } else {
         const optimistic: FavoriteVoiceRecord = {
           id: `temp-${Date.now()}`,
           user_id: userId,
-          provider: voice.provider,
+          provider,
           voice_id: voice.voice_id,
           voice_name: voice.name,
           preview_url: voice.preview_url,
           labels_json: voice.labels,
           created_at: new Date().toISOString(),
         };
-        setFavorites((prev) => [optimistic, ...prev]);
+        setFavoritesByProvider((prev) => ({
+          ...prev,
+          [provider]: [optimistic, ...(prev[provider] ?? [])],
+        }));
         try {
           const res = await fetch('/api/favorites', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              provider: voice.provider,
+              provider,
               voice_id: voice.voice_id,
               voice_name: voice.name,
               preview_url: voice.preview_url,
@@ -241,20 +272,22 @@ export function VoxStudioProvider({
           });
           if (!res.ok) throw new Error('Gagal menyimpan favorit.');
           const data = (await res.json()) as { favorite: FavoriteVoiceRecord };
-          setFavorites((prev) =>
-            prev.map((f) => (f.id === optimistic.id ? data.favorite : f))
-          );
+          setFavoritesByProvider((prev) => ({
+            ...prev,
+            [provider]: (prev[provider] ?? []).map((f) =>
+              f.id === optimistic.id ? data.favorite : f
+            ),
+          }));
         } catch {
-          setFavorites(prevFavorites);
+          setFavoritesByProvider((prev) => ({ ...prev, [provider]: prevFavorites }));
           showToast({ type: 'error', title: 'Gagal menyimpan suara favorit' });
         }
       }
     },
-    [favorites, userId, showToast]
+    [favoritesByProvider, userId, showToast]
   );
 
   const playProject = useCallback(async (project: ProjectRecord, autoPlay = true) => {
-    // Jika belum memiliki segmen lengkap atau signed_audio_url, ambil detail terbaru dari server
     if (!project.segments || !project.signed_audio_url) {
       try {
         const res = await fetch(`/api/projects/${project.id}`, { cache: 'no-store' });
@@ -303,10 +336,13 @@ export function VoxStudioProvider({
         keys,
         subscription,
         subscriptionLoading,
-        voices,
+        voices: voicesByProvider.elevenlabs,
+        voicesByProvider,
         voicesLoading,
-        hasApiKey,
-        favorites,
+        hasApiKey: hasKeyForProvider('elevenlabs'),
+        hasKeyForProvider,
+        favorites: favoritesByProvider.elevenlabs,
+        favoritesByProvider,
         seriesList,
         seriesLoading,
         glossaryRules,

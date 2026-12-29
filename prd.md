@@ -135,8 +135,9 @@ Seluruh migrasi ditulis idempoten & non-destruktif (`CREATE TABLE IF NOT EXISTS`
 # ZONA BAWAH: MASTER CONTEXT & LOGIKA SISTEM TERKINI (LIVING CONTEXT)
 
 ## Status Arsitektur & Lingkungan Aktif
-- **Fase:** Implementasi MVP Selesai & Terverifikasi (`tsc --noEmit` & `npm run build` lulus 100%, 25 rute + middleware).
-- **Stack:** Next.js 15.5 (App Router) + React 19 + TypeScript + Tailwind CSS v4 + Lucide React + Supabase (`@supabase/ssr`, `@supabase/supabase-js`) + Zod + Node.js native `crypto` & Buffer MP3 Stitching.
+- **Fase:** Implementasi v1.1 Selesai & Terverifikasi (`tsc --noEmit` & `npm run build` lulus 100%, 25 rute + middleware).
+- **Stack:** Next.js 15.5 (App Router) + React 19 + TypeScript + Tailwind CSS v4 + Lucide React + Supabase (`@supabase/ssr`, `@supabase/supabase-js`) + Zod + Node.js native `crypto`, Native MP3 Stitcher & `@breezystack/lamejs` (konversi PCM 24kHz Gemini → MP3 44.1kHz 128kbps tanpa FFmpeg).
+- **Provider TTS Aktif:** **ElevenLabs** (`eleven_v4`, `eleven_v4_turbo`, `eleven_v3`, `eleven_multilingual_v2`, `eleven_flash_v2_5`) dan **Google Gemini TTS** (`gemini-2.5-flash-preview-tts`, `gemini-2.5-pro-preview-tts`, 30 suara prebuilt resmi) dapat disimpan & digunakan berdampingan. Adapter `openai.ts` siap diaktifkan pada rilis berikutnya.
 - **Target Hosting:** Vercel Serverless (Node.js runtime + Fluid Compute `maxDuration = 300` pada `/api/tts/generate`, cron harian `vercel.json` ke `/api/cron/cleanup-segments`).
 - **Rute Aplikasi Aktif:** `/login`, `/register`, `/unauthorized`, `/auth/callback`, `/studio`, `/series`, `/glossary`, `/voices`, `/history`, `/settings`.
 - **Rute API Aktif:** `/api/keys`, `/api/keys/test`, `/api/voices`, `/api/favorites`, `/api/series`, `/api/series/[id]`, `/api/series/[id]/characters`, `/api/glossary`, `/api/glossary/[id]`, `/api/projects`, `/api/projects/[id]`, `/api/tts/cache-check`, `/api/tts/preview-segment`, `/api/tts/generate` (SSE), `/api/cron/cleanup-segments`.
@@ -153,12 +154,14 @@ Seluruh migrasi ditulis idempoten & non-destruktif (`CREATE TABLE IF NOT EXISTS`
 
 ## Logika Bisnis & Formula Hitung yang Berlaku Saat Ini
 - **Content Hash Cache:** `SHA-256(JSON.stringify({ processed_text, provider, model_id, voice_id, voice_settings: sortKeys(voice_settings) }))`
-- **Estimasi Biaya USD:** `(billed_chars / 1000) * model.pricePer1kCharsUsd` (`eleven_v4`: \$0.08, `eleven_v4_turbo`: \$0.04, `eleven_v3`: \$0.08, `eleven_multilingual_v2`: \$0.08, `eleven_flash_v2_5`: \$0.04)
+- **Estimasi Biaya USD:** `(billed_chars / 1000) * model.pricePer1kCharsUsd` (`eleven_v4`: \$0.08, `eleven_v4_turbo`: \$0.04, `eleven_v3`: \$0.08, `eleven_multilingual_v2`: \$0.08, `eleven_flash_v2_5`: \$0.04, `gemini-2.5-flash-preview-tts`: \$0.01, `gemini-2.5-pro-preview-tts`: \$0.02)
 - **Durasi Frame MPEG-1 Layer 3 (44.1kHz, 128kbps):** `1152 / 44100 = 0.026122449 detik/frame (~26.1224ms/frame)`
-- **Auto-Chunking Natural Dialogue:** Maks 2.000 karakter dan maks 10 `voice_id` unik per chunk adegan, dipecah bersih pada batas baris dialog.
+- **Auto-Chunking Natural Dialogue:** Maks 2.000 karakter; maks 10 `voice_id` unik per chunk (ElevenLabs) atau maks 2 `voice_id` unik per chunk (Google Gemini native multi-speaker), dipecah bersih pada batas baris dialog.
+- **Konversi Audio Gemini TTS:** Output raw PCM 16-bit 24kHz di-resample linear ke 44.1kHz dan di-encode ke MP3 128kbps via `src/lib/audio/pcm-to-mp3.ts` (`@breezystack/lamejs`, nol FFmpeg), dilengkapi auto-retry halus untuk status `429`/`503`.
 - **Baris Lanjutan Mode Custom:** Default otomatis gabung ke pembicara sebelumnya dengan penanda info tipis, plus toggle editor ke mode peringatan merah.
 - **Fitur Tambahan MVP:** Preview 1 Baris di Mode Kartu Segmen (terhubung ke cache segmen) + Auto-Save Draft ke `localStorage`.
 
 ## Log Pembaruan Resmi
 - **2026-12-28 (v1.0 Blueprint):** Inisialisasi `ZettBOT.md` dan penyusunan dokumen `prd.md` 2-Zona berdasarkan PRD FINAL v3 VoxStudio + keputusan edge-case Mode Custom + fitur Preview 1 Baris & Auto-Save Draft.
 - **2026-12-28 (v1.0 Implemented):** Seluruh kode MVP VoxStudio selesai dibangun (migrasi SQL Safe Migration `001_voxstudio_init.sql`, `SETUP_SUPABASE.md`, core libs crypto/TTS/parser/glossary/normalizer/MP3 stitcher/timestamp exporter, 14 API Route Handlers + SSR whitelist middleware, serta 6 halaman utama Clean Light Mode + Sticky Audio Player) dan lulus `npx tsc --noEmit` & `npm run build` tanpa error.
+- **2026-12-29 (v1.1 Multi-Provider Gemini TTS + SQL GRANT):** Mengaktifkan penuh provider **Google Gemini TTS** (`gemini-2.5-flash-preview-tts` & `gemini-2.5-pro-preview-tts`, 30 suara resmi, preview on-demand ter-cache, konversi PCM 24kHz → MP3 44.1kHz 128kbps via `@breezystack/lamejs` tanpa FFmpeg, auto-retry 429) berdampingan dengan ElevenLabs di Pengaturan, Suara Favorit, Seri & Tokoh, dan Studio TTS; serta menyelaraskan blok `GRANT` non-destruktif pada seluruh 7 tabel di `001_voxstudio_init.sql`.

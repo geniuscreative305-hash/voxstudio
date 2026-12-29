@@ -13,11 +13,12 @@ import { useVoxStudio } from '@/components/providers/VoxStudioProvider';
 import { useToast } from '@/components/ui/ToastProvider';
 import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { VoicePickerModal } from '@/components/studio/VoicePickerModal';
-import { ELEVENLABS_MODELS } from '@/lib/tts/catalog';
+import { getModelsByProvider } from '@/lib/tts/catalog';
 import { CHARACTER_COLORS } from '@/lib/script/parser';
 import {
   DEFAULT_VOICE_SETTINGS,
   type CatalogVoice,
+  type ProviderId,
   type SeriesCharacterRecord,
   type SeriesRecord,
 } from '@/types/database';
@@ -29,6 +30,7 @@ export default function SeriesPage() {
   const [selectedSeriesId, setSelectedSeriesId] = useState<string>('');
   const [newName, setNewName] = useState('');
   const [newDesc, setNewDesc] = useState('');
+  const [newProvider, setNewProvider] = useState<ProviderId>('elevenlabs');
   const [newModel, setNewModel] = useState('eleven_v4');
   const [creatingSeries, setCreatingSeries] = useState(false);
 
@@ -62,7 +64,7 @@ export default function SeriesPage() {
         body: JSON.stringify({
           name: newName.trim(),
           description: newDesc.trim() || null,
-          default_provider: 'elevenlabs',
+          default_provider: newProvider,
           default_model_id: newModel,
         }),
       });
@@ -106,7 +108,7 @@ export default function SeriesPage() {
           character_name: charName.trim(),
           is_narrator: charIsNarrator,
           color_hex: charIsNarrator ? '#111827' : charColor,
-          provider: 'elevenlabs',
+          provider: activeSeries.default_provider || 'elevenlabs',
           voice_id: charVoice.voice_id,
           voice_name: charVoice.name,
           model_id: activeSeries.default_model_id || 'eleven_v4',
@@ -207,11 +209,24 @@ export default function SeriesPage() {
                 className="w-full rounded-lg border border-[#E5E7EB] px-3 py-2 text-sm text-[#111827] placeholder-[#9CA3AF] focus:border-[#111827] focus:outline-none"
               />
               <select
+                value={newProvider}
+                onChange={(e) => {
+                  const p = e.target.value as ProviderId;
+                  setNewProvider(p);
+                  const first = getModelsByProvider(p)[0];
+                  if (first) setNewModel(first.id);
+                }}
+                className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#111827] focus:outline-none"
+              >
+                <option value="elevenlabs">Provider: ElevenLabs</option>
+                <option value="gemini">Provider: Google Gemini TTS</option>
+              </select>
+              <select
                 value={newModel}
                 onChange={(e) => setNewModel(e.target.value)}
                 className="w-full rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#111827] focus:outline-none"
               >
-                {ELEVENLABS_MODELS.map((m) => (
+                {getModelsByProvider(newProvider).map((m) => (
                   <option key={m.id} value={m.id}>
                     Default: {m.name}
                   </option>
@@ -461,6 +476,7 @@ export default function SeriesPage() {
 
       <VoicePickerModal
         open={voicePickerOpen}
+        provider={activeSeries?.default_provider || 'elevenlabs'}
         title="Pilih Suara untuk Tokoh Seri"
         selectedVoiceId={charVoice?.voice_id}
         onSelect={(voice) => setCharVoice(voice)}

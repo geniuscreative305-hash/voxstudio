@@ -95,17 +95,34 @@ export const OPENAI_MODELS: TTSModelDefinition[] = [
 
 export const GEMINI_MODELS: TTSModelDefinition[] = [
   {
-    id: 'gemini-2.5-flash-tts',
+    id: 'gemini-2.5-flash-preview-tts',
     provider: 'gemini',
-    name: 'Google Gemini TTS (Segera Hadir)',
-    badge: 'GM',
-    description: 'Adapter modular siap diaktifkan pada rilis pasca-MVP.',
+    name: 'Gemini 2.5 Flash TTS',
+    badge: 'G2.5F',
+    description:
+      'Cepat, hemat, dan mendukung Free Tier Google AI Studio. Bahasa Indonesia & multi-karakter.',
+    maxChars: 8_000,
+    pricePer1kCharsUsd: 0.01,
+    supportsDialogue: true,
+    supportsAudioTags: false,
+    supportsSpeed: false,
+    supportsSundanese: true,
+    recommendedFor: 'budget',
+  },
+  {
+    id: 'gemini-2.5-pro-preview-tts',
+    provider: 'gemini',
+    name: 'Gemini 2.5 Pro TTS',
+    badge: 'G2.5P',
+    description:
+      'Kualitas intonasi dan artikulasi tertinggi dari keluarga Google Gemini TTS.',
     maxChars: 8_000,
     pricePer1kCharsUsd: 0.02,
     supportsDialogue: true,
     supportsAudioTags: false,
-    supportsSpeed: true,
+    supportsSpeed: false,
     supportsSundanese: true,
+    recommendedFor: 'quality',
   },
 ];
 

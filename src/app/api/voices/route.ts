@@ -6,12 +6,8 @@ import { providerSchema } from '@/lib/validation/schemas';
 
 export async function GET(request: Request) {
   const { supabase, user, forbidden } = await getAuthenticatedContext();
-  if (forbidden) {
-    return NextResponse.json({ error: 'Akses ditolak (Whitelist).' }, { status: 403 });
-  }
-  if (!user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  }
+  if (forbidden) return NextResponse.json({ error: 'Akses ditolak (Whitelist).' }, { status: 403 });
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const url = new URL(request.url);
   const providerParsed = providerSchema.safeParse(
@@ -39,10 +35,23 @@ export async function GET(request: Request) {
     });
   }
 
-  let apiKey: string;
+  let apiKey: string | null = null;
   try {
     apiKey = await resolveUserProviderApiKey(supabase, user.id, provider);
   } catch {
+    apiKey = null;
+  }
+
+  // Google Gemini TTS memiliki 30 suara prebuilt resmi yang bisa langsung dilihat meski key belum disimpan
+  if (!apiKey) {
+    if (provider === 'gemini') {
+      const voices = await adapter.listVoices('');
+      return NextResponse.json({
+        voices,
+        favorites: favorites ?? [],
+        hasApiKey: false,
+      });
+    }
     return NextResponse.json({
       voices: [],
       favorites: favorites ?? [],

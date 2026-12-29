@@ -1,12 +1,18 @@
 'use client';
 
 import React, { useMemo, useRef, useState } from 'react';
-import { Check, Pause, Play, RefreshCw, Search, Star, X } from 'lucide-react';
+import { Check, Loader2, Pause, Play, RefreshCw, Search, Star, X } from 'lucide-react';
 import { useVoxStudio } from '@/components/providers/VoxStudioProvider';
-import type { CatalogVoice } from '@/types/database';
+import { useToast } from '@/components/ui/ToastProvider';
+import {
+  DEFAULT_VOICE_SETTINGS,
+  type CatalogVoice,
+  type ProviderId,
+} from '@/types/database';
 
 interface VoicePickerModalProps {
   open: boolean;
+  provider?: ProviderId;
   title?: string;
   selectedVoiceId?: string;
   onSelect: (voice: CatalogVoice) => void;
@@ -15,26 +21,39 @@ interface VoicePickerModalProps {
 
 export function VoicePickerModal({
   open,
+  provider = 'elevenlabs',
   title = 'Pilih Suara Pengisi',
   selectedVoiceId,
   onSelect,
   onClose,
 }: VoicePickerModalProps) {
-  const { voices, voicesLoading, favorites, toggleFavoriteVoice, refreshVoices, hasApiKey } =
-    useVoxStudio();
+  const {
+    voicesByProvider,
+    favoritesByProvider,
+    voicesLoading,
+    toggleFavoriteVoice,
+    refreshVoices,
+    hasKeyForProvider,
+  } = useVoxStudio();
+  const { showToast } = useToast();
+
+  const voices = voicesByProvider[provider] ?? [];
+  const favorites = favoritesByProvider[provider] ?? [];
+  const hasApiKey = hasKeyForProvider(provider);
 
   const [search, setSearch] = useState('');
   const [genderFilter, setGenderFilter] = useState<'all' | 'male' | 'female'>('all');
   const [languageFilter, setLanguageFilter] = useState('all');
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
+  const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const geminiPreviewCacheRef = useRef<Map<string, string>>(new Map());
 
   const favoriteIds = useMemo(
     () => new Set(favorites.map((f) => f.voice_id)),
     [favorites]
   );
 
-  // Gabungkan favorit yang tersimpan (jika katalog belum termuat) + katalog penuh
   const mergedVoices = useMemo(() => {
     const byId = new Map<string, CatalogVoice>();
     for (const v of voices) {
@@ -85,9 +104,20 @@ export function VoicePickerModal({
   const favoriteMatches = filtered.filter((v) => favoriteIds.has(v.voice_id));
   const catalogMatches = filtered.filter((v) => !favoriteIds.has(v.voice_id));
 
-  const handleTogglePreview = (e: React.MouseEvent, voice: CatalogVoice) => {
+  const playUrl = (voiceId: string, url: string) => {
+    if (!previewAudioRef.current) {
+      previewAudioRef.current = new Audio();
+      previewAudioRef.current.onended = () => setPlayingVoiceId(null);
+    }
+    previewAudioRef.current.src = url;
+    previewAudioRef.current
+      .play()
+      .then(() => setPlayingVoiceId(voiceId))
+      .catch(() => setPlayingVoiceId(null));
+  };
+
+  const handleTogglePreview = async (e: React.MouseEvent, voice: CatalogVoice) => {
     e.stopPropagation();
-    if (!voice.preview_url) return;
 
     if (playingVoiceId === voice.voice_id) {
       previewAudioRef.current?.pause();
@@ -95,15 +125,57 @@ export function VoicePickerModal({
       return;
     }
 
-    if (!previewAudioRef.current) {
-      previewAudioRef.current = new Audio();
-      previewAudioRef.current.onended = () => setPlayingVoiceId(null);
+    if (voice.preview_url) {
+      playUrl(voice.voice_id, voice.preview_url);
+      return;
     }
-    previewAudioRef.current.src = voice.preview_url;
-    previewAudioRef.current
-      .play()
-      .then(() => setPlayingVoiceId(voice.voice_id))
-      .catch(() => setPlayingVoiceId(null));
+
+    // Preview on-demand ter-cache untuk suara Google Gemini TTS
+    if (voice.provider === 'gemini') {
+      const cachedUrl = geminiPreviewCacheRef.current.get(voice.voice_id);
+      if (cachedUrl) {
+        playUrl(voice.voice_id, cachedUrl);
+        return;
+      }
+      if (!hasApiKey) {
+        showToast({
+          type: 'info',
+          title: 'Simpan API Key Gemini dulu',
+          description: 'Masukkan API Key Google Gemini di Pengaturan untuk memutar preview suara.',
+        });
+        return;
+      }
+
+      setLoadingPreviewId(voice.voice_id);
+      try {
+        const res = await fetch('/api/tts/preview-segment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: 'gemini',
+            modelId: 'gemini-2.5-flash-preview-tts',
+            voiceId: voice.voice_id,
+            textContent: `Halo, saya ${voice.name}. Ini adalah contoh suara saya untuk VoxStudio.`,
+            useGlossary: false,
+            voiceSettings: DEFAULT_VOICE_SETTINGS,
+          }),
+        });
+        const data = (await res.json()) as { audioUrl?: string; error?: string };
+        if (!res.ok || !data.audioUrl) {
+          throw new Error(data.error || 'Gagal membuat preview suara Gemini.');
+        }
+        geminiPreviewCacheRef.current.set(voice.voice_id, data.audioUrl);
+        playUrl(voice.voice_id, data.audioUrl);
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Preview Gemini gagal',
+          description: err instanceof Error ? err.message : undefined,
+        });
+      } finally {
+        setLoadingPreviewId(null);
+      }
+    }
   };
 
   const handleClose = () => {
@@ -114,11 +186,20 @@ export function VoicePickerModal({
 
   if (!open) return null;
 
+  const providerLabel = provider === 'gemini' ? 'Google Gemini TTS' : 'ElevenLabs';
+
   const renderVoiceRow = (voice: CatalogVoice) => {
     const isFav = favoriteIds.has(voice.voice_id);
     const isSelected = selectedVoiceId === voice.voice_id;
     const isPlaying = playingVoiceId === voice.voice_id;
-    const tags = [voice.labels?.gender, voice.labels?.accent, voice.labels?.age, voice.labels?.descriptive]
+    const isLoading = loadingPreviewId === voice.voice_id;
+    const canPreview = Boolean(voice.preview_url) || voice.provider === 'gemini';
+    const tags = [
+      voice.labels?.gender,
+      voice.labels?.accent,
+      voice.labels?.age,
+      voice.labels?.descriptive,
+    ]
       .filter(Boolean)
       .slice(0, 3);
 
@@ -140,12 +221,14 @@ export function VoicePickerModal({
         <div className="flex min-w-0 items-center gap-2.5">
           <button
             type="button"
-            onClick={(e) => handleTogglePreview(e, voice)}
-            disabled={!voice.preview_url}
-            title={voice.preview_url ? 'Putar contoh suara' : 'Preview tidak tersedia'}
+            onClick={(e) => void handleTogglePreview(e, voice)}
+            disabled={!canPreview || isLoading}
+            title={canPreview ? 'Putar contoh suara' : 'Preview tidak tersedia'}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#E5E7EB] bg-white text-[#111827] transition hover:bg-[#111827] hover:text-white disabled:opacity-35"
           >
-            {isPlaying ? (
+            {isLoading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : isPlaying ? (
               <Pause className="h-3.5 w-3.5 fill-current" />
             ) : (
               <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
@@ -181,9 +264,7 @@ export function VoicePickerModal({
           title={isFav ? 'Hapus dari Favorit' : 'Tandai Favorit'}
           className="rounded-lg p-1.5 text-[#9CA3AF] transition hover:bg-[#F3F4F6] hover:text-[#111827]"
         >
-          <Star
-            className={`h-4 w-4 ${isFav ? 'fill-amber-400 text-amber-500' : ''}`}
-          />
+          <Star className={`h-4 w-4 ${isFav ? 'fill-amber-400 text-amber-500' : ''}`} />
         </button>
       </div>
     );
@@ -196,18 +277,17 @@ export function VoicePickerModal({
       aria-modal="true"
     >
       <div className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#E5E7EB] bg-white shadow-xl">
-        {/* Header */}
         <div className="flex items-center justify-between border-b border-[#E5E7EB] px-4 py-3.5">
           <div>
             <h3 className="text-sm font-semibold text-[#111827]">{title}</h3>
             <p className="text-xs text-[#6B7280]">
-              Suara resmi katalog ElevenLabs — Shortlist Favorit selalu tampil paling atas.
+              Katalog resmi {providerLabel} — Shortlist Favorit selalu tampil paling atas.
             </p>
           </div>
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={() => void refreshVoices(true)}
+              onClick={() => void refreshVoices(true, provider)}
               disabled={voicesLoading}
               title="Muat ulang katalog"
               className="rounded-lg p-1.5 text-[#6B7280] transition hover:bg-[#F3F4F6] hover:text-[#111827]"
@@ -224,7 +304,6 @@ export function VoicePickerModal({
           </div>
         </div>
 
-        {/* Search & Filters */}
         <div className="space-y-2.5 border-b border-[#E5E7EB] bg-[#F9FAFB] p-3">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9CA3AF]" />
@@ -232,7 +311,7 @@ export function VoicePickerModal({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari nama suara, aksen, atau karakter..."
+              placeholder={`Cari suara ${providerLabel}...`}
               className="w-full rounded-lg border border-[#E5E7EB] bg-white py-2 pl-9 pr-3 text-sm text-[#111827] placeholder-[#9CA3AF] focus:border-[#111827] focus:outline-none"
             />
           </div>
@@ -272,7 +351,6 @@ export function VoicePickerModal({
           </div>
         </div>
 
-        {/* Voice List */}
         <div className="flex-1 overflow-y-auto p-3">
           {voicesLoading && mergedVoices.length === 0 ? (
             <div className="space-y-2">
@@ -283,7 +361,7 @@ export function VoicePickerModal({
           ) : !hasApiKey && mergedVoices.length === 0 ? (
             <div className="rounded-xl border border-dashed border-[#E5E7EB] p-6 text-center">
               <p className="text-sm font-medium text-[#111827]">
-                API Key ElevenLabs belum tersimpan
+                API Key {providerLabel} belum tersimpan
               </p>
               <p className="mt-1 text-xs text-[#6B7280]">
                 Simpan API Key di menu Pengaturan API Key untuk memuat katalog suara resmi.
@@ -307,7 +385,7 @@ export function VoicePickerModal({
               {catalogMatches.length > 0 && (
                 <div>
                   <p className="mb-1.5 px-2 text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
-                    Katalog Resmi ({catalogMatches.length})
+                    Katalog Resmi {providerLabel} ({catalogMatches.length})
                   </p>
                   <div className="space-y-1">{catalogMatches.map(renderVoiceRow)}</div>
                 </div>

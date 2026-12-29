@@ -88,8 +88,8 @@ interface CacheCheckStats {
 export function StudioWorkspace() {
   const {
     userId,
-    voices,
-    favorites,
+    voicesByProvider,
+    favoritesByProvider,
     seriesList,
     glossaryRules,
     refreshSeries,
@@ -153,6 +153,8 @@ export function StudioWorkspace() {
 
   const modelDef = useMemo(() => getModelDefinition(modelId), [modelId]);
   const providerModels = useMemo(() => getModelsByProvider(provider), [provider]);
+  const activeVoices = voicesByProvider[provider] ?? [];
+  const activeFavorites = favoritesByProvider[provider] ?? [];
 
   // 1. Pulihkan Auto-Save Draft dari localStorage saat pertama kali buka
   useEffect(() => {
@@ -256,6 +258,9 @@ export function StudioWorkspace() {
 
   useEffect(() => {
     if (!activeSeries) return;
+    if (activeSeries.default_provider) {
+      setProvider(activeSeries.default_provider);
+    }
     if (activeSeries.default_model_id) {
       setModelId(activeSeries.default_model_id);
     }
@@ -432,24 +437,24 @@ export function StudioWorkspace() {
     });
   };
 
-  // Auto-Pilihkan Suara dari Shortlist Favorit lalu Katalog
+  // Auto-Pilihkan Suara dari Shortlist Favorit lalu Katalog sesuai Provider aktif
   const handleAutoAssignVoices = () => {
     const pool: CatalogVoice[] = [
-      ...favorites.map((f) => ({
+      ...activeFavorites.map((f) => ({
         voice_id: f.voice_id,
         name: f.voice_name,
         provider: f.provider,
         preview_url: f.preview_url,
         labels: f.labels_json ?? {},
       })),
-      ...voices.filter((v) => !favorites.some((f) => f.voice_id === v.voice_id)),
+      ...activeVoices.filter((v) => !activeFavorites.some((f) => f.voice_id === v.voice_id)),
     ];
 
     if (pool.length === 0) {
       showToast({
         type: 'error',
         title: 'Katalog suara belum tersedia',
-        description: 'Pastikan API Key ElevenLabs sudah tersimpan di Pengaturan.',
+        description: 'Pastikan API Key provider terkait sudah tersimpan di Pengaturan.',
       });
       return;
     }
@@ -860,15 +865,19 @@ export function StudioWorkspace() {
                 setProvider(nextProvider);
                 const firstModel = getModelsByProvider(nextProvider)[0];
                 if (firstModel) setModelId(firstModel.id);
+                // Reset pilihan suara saat ganti provider agar voice_id tidak tertukar antar provider
+                setSingleVoice(null);
+                setSpeakerMap({});
+                if (nextProvider === 'gemini') {
+                  setRenderMethod('per_segment_cache');
+                }
               }}
               className="w-full rounded-xl border border-[#E5E7EB] bg-white px-3 py-2 text-sm text-[#111827] shadow-[0_1px_2px_rgba(0,0,0,0.04)] focus:border-[#111827] focus:outline-none"
             >
               <option value="elevenlabs">ElevenLabs (Aktif)</option>
+              <option value="gemini">Google Gemini TTS (Aktif)</option>
               <option value="openai" disabled>
                 OpenAI TTS (Modular — Segera Hadir)
-              </option>
-              <option value="gemini" disabled>
-                Google Gemini TTS (Modular — Segera Hadir)
               </option>
             </select>
           </div>
@@ -934,14 +943,18 @@ export function StudioWorkspace() {
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-[#111827]">
-                        Natural Dialogue (v4 / v3)
+                        {provider === 'gemini'
+                          ? 'Natural Dialogue (Maks 2 Suara/Chunk)'
+                          : 'Natural Dialogue (v4 / v3)'}
                       </span>
                       {renderMethod === 'dialogue_api' && (
                         <Check className="h-3.5 w-3.5 text-[#111827]" />
                       )}
                     </div>
                     <p className="mt-0.5 text-[11px] text-[#6B7280]">
-                      Intonasi sahut-sahutan alami + auto-chunking adegan aman.
+                      {provider === 'gemini'
+                        ? 'Dialog 2 pembicara alami; untuk 3+ tokoh disarankan Per-Baris Cache.'
+                        : 'Intonasi sahut-sahutan alami + auto-chunking adegan aman.'}
                     </p>
                   </button>
 
@@ -1109,121 +1122,131 @@ export function StudioWorkspace() {
           </div>
 
           {/* Sliders */}
-          <div className="space-y-4 border-t border-[#E5E7EB] pt-4">
-            {/* Speed (Auto-disabled on Eleven v3) */}
-            <div>
-              <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="font-medium text-[#111827]">
-                  Speed{' '}
-                  {!modelDef.supportsSpeed && (
-                    <span className="ml-1 rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[10px] font-normal text-[#6B7280]">
-                      Nonaktif di Eleven v3
-                    </span>
-                  )}
-                </span>
-                <span className="tabular-nums text-[#6B7280]">
-                  {voiceSettings.speed.toFixed(2)}x
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0.7}
-                max={1.2}
-                step={0.05}
-                disabled={!modelDef.supportsSpeed}
-                value={voiceSettings.speed}
-                onChange={(e) =>
-                  setVoiceSettings((prev) => ({ ...prev, speed: Number(e.target.value) }))
-                }
-                className="vox-slider"
-              />
-              <div className="mt-1 flex justify-between text-[10px] text-[#9CA3AF]">
-                <span>Slower</span>
-                <span>Faster</span>
-              </div>
+          {provider === 'gemini' ? (
+            <div className="rounded-xl border border-[#E5E7EB] bg-[#F9FAFB] p-3 text-xs leading-relaxed text-[#6B7280]">
+              <p className="font-medium text-[#111827]">Kontrol Ekspresi Google Gemini TTS</p>
+              <p className="mt-1">
+                Gemini TTS mengatur ritme & intonasi secara alami mengikuti tanda baca dan konteks
+                kalimat. Slider Speed, Stability, Similarity, dan Style khusus untuk ElevenLabs.
+              </p>
             </div>
+          ) : (
+            <div className="space-y-4 border-t border-[#E5E7EB] pt-4">
+              {/* Speed (Auto-disabled on Eleven v3) */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#111827]">
+                    Speed{' '}
+                    {!modelDef.supportsSpeed && (
+                      <span className="ml-1 rounded bg-[#F3F4F6] px-1.5 py-0.5 text-[10px] font-normal text-[#6B7280]">
+                        Nonaktif di Eleven v3
+                      </span>
+                    )}
+                  </span>
+                  <span className="tabular-nums text-[#6B7280]">
+                    {voiceSettings.speed.toFixed(2)}x
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.7}
+                  max={1.2}
+                  step={0.05}
+                  disabled={!modelDef.supportsSpeed}
+                  value={voiceSettings.speed}
+                  onChange={(e) =>
+                    setVoiceSettings((prev) => ({ ...prev, speed: Number(e.target.value) }))
+                  }
+                  className="vox-slider"
+                />
+                <div className="mt-1 flex justify-between text-[10px] text-[#9CA3AF]">
+                  <span>Slower</span>
+                  <span>Faster</span>
+                </div>
+              </div>
 
-            {/* Stability */}
-            <div>
-              <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="font-medium text-[#111827]">Stability</span>
-                <span className="tabular-nums text-[#6B7280]">
-                  {Math.round(voiceSettings.stability * 100)}%
-                </span>
+              {/* Stability */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#111827]">Stability</span>
+                  <span className="tabular-nums text-[#6B7280]">
+                    {Math.round(voiceSettings.stability * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={voiceSettings.stability}
+                  onChange={(e) =>
+                    setVoiceSettings((prev) => ({
+                      ...prev,
+                      stability: Number(e.target.value),
+                    }))
+                  }
+                  className="vox-slider"
+                />
+                <div className="mt-1 flex justify-between text-[10px] text-[#9CA3AF]">
+                  <span>More variable</span>
+                  <span>More stable</span>
+                </div>
               </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={voiceSettings.stability}
-                onChange={(e) =>
-                  setVoiceSettings((prev) => ({
-                    ...prev,
-                    stability: Number(e.target.value),
-                  }))
-                }
-                className="vox-slider"
-              />
-              <div className="mt-1 flex justify-between text-[10px] text-[#9CA3AF]">
-                <span>More variable</span>
-                <span>More stable</span>
-              </div>
-            </div>
 
-            {/* Similarity */}
-            <div>
-              <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="font-medium text-[#111827]">Similarity</span>
-                <span className="tabular-nums text-[#6B7280]">
-                  {Math.round(voiceSettings.similarity_boost * 100)}%
-                </span>
+              {/* Similarity */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#111827]">Similarity</span>
+                  <span className="tabular-nums text-[#6B7280]">
+                    {Math.round(voiceSettings.similarity_boost * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={voiceSettings.similarity_boost}
+                  onChange={(e) =>
+                    setVoiceSettings((prev) => ({
+                      ...prev,
+                      similarity_boost: Number(e.target.value),
+                    }))
+                  }
+                  className="vox-slider"
+                />
+                <div className="mt-1 flex justify-between text-[10px] text-[#9CA3AF]">
+                  <span>Low</span>
+                  <span>High</span>
+                </div>
               </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={voiceSettings.similarity_boost}
-                onChange={(e) =>
-                  setVoiceSettings((prev) => ({
-                    ...prev,
-                    similarity_boost: Number(e.target.value),
-                  }))
-                }
-                className="vox-slider"
-              />
-              <div className="mt-1 flex justify-between text-[10px] text-[#9CA3AF]">
-                <span>Low</span>
-                <span>High</span>
-              </div>
-            </div>
 
-            {/* Style Exaggeration */}
-            <div>
-              <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="font-medium text-[#111827]">Style Exaggeration</span>
-                <span className="tabular-nums text-[#6B7280]">
-                  {Math.round(voiceSettings.style * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={voiceSettings.style}
-                onChange={(e) =>
-                  setVoiceSettings((prev) => ({ ...prev, style: Number(e.target.value) }))
-                }
-                className="vox-slider"
-              />
-              <div className="mt-1 flex justify-between text-[10px] text-[#9CA3AF]">
-                <span>None</span>
-                <span>Exaggerated</span>
+              {/* Style Exaggeration */}
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <span className="font-medium text-[#111827]">Style Exaggeration</span>
+                  <span className="tabular-nums text-[#6B7280]">
+                    {Math.round(voiceSettings.style * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={voiceSettings.style}
+                  onChange={(e) =>
+                    setVoiceSettings((prev) => ({ ...prev, style: Number(e.target.value) }))
+                  }
+                  className="vox-slider"
+                />
+                <div className="mt-1 flex justify-between text-[10px] text-[#9CA3AF]">
+                  <span>None</span>
+                  <span>Exaggerated</span>
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </div>
       )}
     </div>
@@ -1738,6 +1761,7 @@ export function StudioWorkspace() {
       {/* Modal Pemilih Suara */}
       <VoicePickerModal
         open={Boolean(voicePickerTarget)}
+        provider={provider}
         title={
           voicePickerTarget?.kind === 'speaker'
             ? `Pilih Suara untuk "${voicePickerTarget.speakerName}"`

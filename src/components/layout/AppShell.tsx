@@ -33,8 +33,15 @@ const NAV_ITEMS = [
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const { userEmail, subscription, subscriptionLoading, hasApiKey } = useVoxStudio();
+  const {
+    userEmail,
+    subscription,
+    subscriptionLoading,
+    hasKeyForProvider,
+  } = useVoxStudio();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const hasElevenKey = hasKeyForProvider('elevenlabs');
+  const hasGeminiKey = hasKeyForProvider('gemini');
 
   const handleSignOut = async () => {
     const supabase = createClient();
@@ -155,14 +162,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   ? 'Commercial License Aktif (hindari fitur beta untuk produksi komersial).'
                   : 'Nonkomersial - Cantumkan elevenlabs.io atau 11.ai saat publikasi.'}
               </p>
+
+              {hasGeminiKey && (
+                <div className="flex items-center gap-1.5 border-t border-[#E5E7EB] pt-2 text-[11px] font-medium text-emerald-700">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span>Google Gemini TTS juga aktif</span>
+                </div>
+              )}
+            </div>
+          ) : hasGeminiKey ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[#6B7280]">
+                  Google Gemini TTS
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                  <ShieldCheck className="h-3 w-3" />
+                  AKTIF
+                </span>
+              </div>
+              <p className="text-[11px] leading-snug text-[#6B7280]">
+                API Key Gemini terhubung. Anda juga dapat menambahkan ElevenLabs di Pengaturan.
+              </p>
             </div>
           ) : (
             <div className="space-y-2">
               <p className="text-xs font-medium text-[#111827]">
-                {hasApiKey ? 'Koneksi API belum terverifikasi' : 'API Key belum diatur'}
+                {hasElevenKey ? 'Koneksi API belum terverifikasi' : 'API Key belum diatur'}
               </p>
               <p className="text-[11px] leading-snug text-[#6B7280]">
-                Hubungkan API Key ElevenLabs BYOK Anda untuk mulai membuat audio.
+                Hubungkan API Key ElevenLabs atau Google Gemini TTS untuk mulai membuat audio.
               </p>
               <Link
                 href="/settings"

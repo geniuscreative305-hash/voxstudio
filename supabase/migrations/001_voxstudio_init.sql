@@ -450,3 +450,28 @@ create policy "audio_files_delete_own" on storage.objects
     bucket_id = 'audio-files'
     and (storage.foldername(name))[1] = (select auth.uid())::text
   );
+
+-- -----------------------------------------------------------------------------
+-- 9. Table-Level GRANT untuk role authenticated & service_role (RLS tetap aktif)
+-- -----------------------------------------------------------------------------
+grant usage on schema public to authenticated, service_role;
+
+grant select, insert, update, delete on table
+  public.user_provider_keys,
+  public.favorite_voices,
+  public.series,
+  public.series_characters,
+  public.pronunciation_glossary,
+  public.projects,
+  public.project_segments
+to authenticated;
+
+grant all privileges on table
+  public.user_provider_keys,
+  public.favorite_voices,
+  public.series,
+  public.series_characters,
+  public.pronunciation_glossary,
+  public.projects,
+  public.project_segments
+to service_role;

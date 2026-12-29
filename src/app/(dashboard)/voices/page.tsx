@@ -2,19 +2,38 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Pause, Play, RefreshCw, Search, Star } from 'lucide-react';
+import { Loader2, Pause, Play, RefreshCw, Search, Star } from 'lucide-react';
 import { useVoxStudio } from '@/components/providers/VoxStudioProvider';
-import type { CatalogVoice } from '@/types/database';
+import { useToast } from '@/components/ui/ToastProvider';
+import {
+  DEFAULT_VOICE_SETTINGS,
+  type CatalogVoice,
+  type ProviderId,
+} from '@/types/database';
 
 export default function VoicesPage() {
-  const { voices, voicesLoading, favorites, hasApiKey, toggleFavoriteVoice, refreshVoices } =
-    useVoxStudio();
+  const {
+    voicesByProvider,
+    favoritesByProvider,
+    voicesLoading,
+    hasKeyForProvider,
+    toggleFavoriteVoice,
+    refreshVoices,
+  } = useVoxStudio();
+  const { showToast } = useToast();
 
+  const [activeProvider, setActiveProvider] = useState<'elevenlabs' | 'gemini'>('elevenlabs');
   const [search, setSearch] = useState('');
   const [genderFilter, setGenderFilter] = useState<'all' | 'male' | 'female'>('all');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [playingId, setPlayingId] = useState<string | null>(null);
+  const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const geminiPreviewCacheRef = useRef<Map<string, string>>(new Map());
+
+  const voices = voicesByProvider[activeProvider] ?? [];
+  const favorites = favoritesByProvider[activeProvider] ?? [];
+  const hasApiKey = hasKeyForProvider(activeProvider);
 
   const favIds = useMemo(() => new Set(favorites.map((f) => f.voice_id)), [favorites]);
 
@@ -56,22 +75,75 @@ export default function VoicesPage() {
     });
   }, [allVoices, search, genderFilter, onlyFavorites, favIds]);
 
-  const handlePreview = (voice: CatalogVoice) => {
-    if (!voice.preview_url) return;
+  const playUrl = (voiceId: string, url: string) => {
+    if (!audioRef.current) {
+      audioRef.current = new Audio();
+      audioRef.current.onended = () => setPlayingId(null);
+    }
+    audioRef.current.src = url;
+    audioRef.current
+      .play()
+      .then(() => setPlayingId(voiceId))
+      .catch(() => setPlayingId(null));
+  };
+
+  const handlePreview = async (voice: CatalogVoice) => {
     if (playingId === voice.voice_id) {
       audioRef.current?.pause();
       setPlayingId(null);
       return;
     }
-    if (!audioRef.current) {
-      audioRef.current = new Audio();
-      audioRef.current.onended = () => setPlayingId(null);
+
+    if (voice.preview_url) {
+      playUrl(voice.voice_id, voice.preview_url);
+      return;
     }
-    audioRef.current.src = voice.preview_url;
-    audioRef.current
-      .play()
-      .then(() => setPlayingId(voice.voice_id))
-      .catch(() => setPlayingId(null));
+
+    if (voice.provider === 'gemini') {
+      const cached = geminiPreviewCacheRef.current.get(voice.voice_id);
+      if (cached) {
+        playUrl(voice.voice_id, cached);
+        return;
+      }
+      if (!hasApiKey) {
+        showToast({
+          type: 'info',
+          title: 'Simpan API Key Gemini dulu',
+          description: 'Buka Pengaturan API Key untuk menguji preview suara Google Gemini.',
+        });
+        return;
+      }
+
+      setLoadingPreviewId(voice.voice_id);
+      try {
+        const res = await fetch('/api/tts/preview-segment', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            provider: 'gemini',
+            modelId: 'gemini-2.5-flash-preview-tts',
+            voiceId: voice.voice_id,
+            textContent: `Halo, saya ${voice.name}. Ini adalah contoh suara saya untuk VoxStudio.`,
+            useGlossary: false,
+            voiceSettings: DEFAULT_VOICE_SETTINGS,
+          }),
+        });
+        const data = (await res.json()) as { audioUrl?: string; error?: string };
+        if (!res.ok || !data.audioUrl) {
+          throw new Error(data.error || 'Gagal membuat preview suara Gemini.');
+        }
+        geminiPreviewCacheRef.current.set(voice.voice_id, data.audioUrl);
+        playUrl(voice.voice_id, data.audioUrl);
+      } catch (err) {
+        showToast({
+          type: 'error',
+          title: 'Preview Gemini gagal',
+          description: err instanceof Error ? err.message : undefined,
+        });
+      } finally {
+        setLoadingPreviewId(null);
+      }
+    }
   };
 
   return (
@@ -82,20 +154,48 @@ export default function VoicesPage() {
             Suara Favorit & Katalog Resmi
           </h1>
           <p className="mt-1 text-sm text-[#6B7280]">
-            Tandai bintang pada suara andalan agar selalu muncul teratas di Studio TTS & fitur
-            Auto-Pilihkan Suara. Menggunakan katalog resmi provider (tanpa upload voice cloning).
+            Tandai bintang pada suara andalan ElevenLabs maupun Google Gemini TTS agar selalu
+            muncul teratas di Studio TTS & fitur Auto-Pilihkan Suara.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => void refreshVoices(true)}
-          disabled={voicesLoading}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3.5 py-2 text-xs font-medium text-[#111827] transition hover:bg-[#F9FAFB] disabled:opacity-50"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${voicesLoading ? 'animate-spin' : ''}`} />
-          <span>Muat Ulang Katalog</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-lg border border-[#E5E7EB] bg-[#F9FAFB] p-0.5 text-xs">
+            {(
+              [
+                { id: 'elevenlabs', label: 'ElevenLabs' },
+                { id: 'gemini', label: 'Google Gemini TTS' },
+              ] as const
+            ).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  audioRef.current?.pause();
+                  setPlayingId(null);
+                  setActiveProvider(p.id);
+                }}
+                className={`rounded-md px-3 py-1.5 font-medium transition ${
+                  activeProvider === p.id
+                    ? 'bg-[#111827] text-white'
+                    : 'text-[#6B7280] hover:text-[#111827]'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => void refreshVoices(true, activeProvider as ProviderId)}
+            disabled={voicesLoading}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-white px-3 py-2 text-xs font-medium text-[#111827] transition hover:bg-[#F9FAFB] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${voicesLoading ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">Muat Ulang</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter Bar */}
@@ -106,7 +206,7 @@ export default function VoicesPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama suara, aksen, usia, gaya..."
+            placeholder="Cari nama suara, karakter, atau gaya..."
             className="w-full rounded-lg border border-[#E5E7EB] bg-white py-2 pl-9 pr-3 text-sm text-[#111827] placeholder-[#9CA3AF] focus:border-[#111827] focus:outline-none"
           />
         </div>
@@ -145,7 +245,8 @@ export default function VoicesPage() {
       {!hasApiKey && allVoices.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[#E5E7EB] p-10 text-center">
           <p className="text-sm font-semibold text-[#111827]">
-            API Key ElevenLabs belum terhubung
+            API Key {activeProvider === 'gemini' ? 'Google Gemini TTS' : 'ElevenLabs'} belum
+            terhubung
           </p>
           <p className="mt-1 text-xs text-[#6B7280]">
             Simpan API Key BYOK Anda di halaman Pengaturan untuk memuat katalog suara resmi.
@@ -172,29 +273,33 @@ export default function VoicesPage() {
           {filtered.map((voice) => {
             const isFav = favIds.has(voice.voice_id);
             const isPlaying = playingId === voice.voice_id;
+            const isLoading = loadingPreviewId === voice.voice_id;
+            const canPreview = Boolean(voice.preview_url) || voice.provider === 'gemini';
             const tags = [
               voice.labels?.gender,
+              voice.labels?.descriptive,
               voice.labels?.accent,
               voice.labels?.age,
-              voice.labels?.use_case,
             ]
               .filter(Boolean)
               .slice(0, 3);
 
             return (
               <div
-                key={voice.voice_id}
+                key={`${voice.provider}-${voice.voice_id}`}
                 className="flex items-start justify-between gap-3 rounded-xl border border-[#E5E7EB] bg-white p-4 shadow-[0_1px_2px_rgba(0,0,0,0.04)] transition hover:border-[#D1D5DB]"
               >
                 <div className="flex min-w-0 items-start gap-3">
                   <button
                     type="button"
-                    onClick={() => handlePreview(voice)}
-                    disabled={!voice.preview_url}
+                    onClick={() => void handlePreview(voice)}
+                    disabled={!canPreview || isLoading}
                     title="Putar preview suara"
                     className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#111827] text-white transition hover:bg-[#1F2937] disabled:bg-[#D1D5DB]"
                   >
-                    {isPlaying ? (
+                    {isLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : isPlaying ? (
                       <Pause className="h-3.5 w-3.5 fill-current" />
                     ) : (
                       <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
@@ -204,7 +309,7 @@ export default function VoicesPage() {
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-[#111827]">{voice.name}</p>
                     <p className="mt-0.5 truncate text-[11px] text-[#9CA3AF]">
-                      {voice.category || 'catalog'}
+                      {voice.provider === 'gemini' ? 'Google Gemini TTS' : voice.category || 'catalog'}
                     </p>
                     {tags.length > 0 && (
                       <div className="mt-2 flex flex-wrap gap-1">
@@ -227,9 +332,7 @@ export default function VoicesPage() {
                   title={isFav ? 'Hapus dari Favorit' : 'Tambahkan ke Favorit'}
                   className="rounded-lg p-1.5 text-[#9CA3AF] transition hover:bg-[#F3F4F6] hover:text-[#111827]"
                 >
-                  <Star
-                    className={`h-4 w-4 ${isFav ? 'fill-amber-400 text-amber-500' : ''}`}
-                  />
+                  <Star className={`h-4 w-4 ${isFav ? 'fill-amber-400 text-amber-500' : ''}`} />
                 </button>
               </div>
             );

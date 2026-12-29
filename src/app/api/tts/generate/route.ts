@@ -209,7 +209,9 @@ export async function POST(request: Request) {
         // METODE A: NATURAL DIALOGUE (Text to Dialogue + Auto-Chunking Adegan)
         // ---------------------------------------------------------------------
         if (effectiveRenderMethod === 'dialogue_api' && adapter.synthesizeDialogue) {
-          const chunks = chunkDialogueSegments(prepared, 2000, 10);
+          // ElevenLabs mendukung maks 10 suara/adegan; Gemini native multi-speaker maks 2 suara/adegan
+          const maxVoicesPerChunk = input.provider === 'gemini' ? 2 : 10;
+          const chunks = chunkDialogueSegments(prepared, 2000, maxVoicesPerChunk);
           const chunkAudioItems: Array<{
             buffer: Buffer;
             pauseAfterMs: number;
