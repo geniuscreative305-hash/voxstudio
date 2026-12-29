@@ -1,2 +1,2 @@
 # Draft Revisi Aktif
-*(Kosong — seluruh perubahan v1.2 telah selesai diterapkan, terverifikasi, dan disinkronkan ke Master Context di `prd.md`.)*
+*(Kosong — perbaikan v1.2.1 Audio Stitch Fix telah diterapkan, terverifikasi, dan disinkronkan ke Master Context di `prd.md`.)*

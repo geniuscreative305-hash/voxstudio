@@ -88,7 +88,8 @@ export function StickyAudioPlayer() {
         .then(() => setIsPlaying(true))
         .catch(() => setIsPlaying(false));
     }
-  }, [project?.id, project?.signed_audio_url, activePlayer.autoPlayNonce, project?.duration_sec]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project?.id, project?.signed_audio_url, activePlayer.autoPlayNonce]);
 
   const togglePlay = () => {
     const audio = audioRef.current;

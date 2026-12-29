@@ -1,6 +1,9 @@
+import { Mp3Encoder } from '@breezystack/lamejs';
+
 /**
  * Native Node.js MP3 Buffer Stitcher (100% Tanpa FFmpeg — Kompatibel Vercel Serverless)
  * Dikunci untuk format seragam: MPEG-1 Layer 3, 44.1kHz, 128kbps (`mp3_44100_128`).
+ * Menggunakan frame hening asli hasil encoder LAME dengan mode channel identik segmen input.
  */
 
 const MPEG1_LAYER3_BITRATES = [
@@ -18,6 +21,7 @@ export interface ParsedMp3Audio {
   framesBuffer: Buffer;
   frameCount: number;
   durationSec: number;
+  isMono: boolean;
 }
 
 export interface StitchInputItem {
@@ -39,13 +43,9 @@ export interface StitchMp3Result {
   timings: StitchedTiming[];
 }
 
-/**
- * Menghitung ukuran header ID3v2 di awal buffer (jika ada).
- */
 function getId3v2Size(buf: Buffer): number {
   if (buf.length < 10) return 0;
   if (buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
-    // Synchsafe 28-bit integer pada byte 6..9
     const size =
       ((buf[6] & 0x7f) << 21) |
       ((buf[7] & 0x7f) << 14) |
@@ -57,9 +57,6 @@ function getId3v2Size(buf: Buffer): number {
   return 0;
 }
 
-/**
- * Menentukan batas akhir audio sebelum tag ID3v1 (128 byte "TAG") atau APEv2.
- */
 function getAudioEndOffset(buf: Buffer): number {
   let end = buf.length;
   if (end >= 128) {
@@ -68,7 +65,6 @@ function getAudioEndOffset(buf: Buffer): number {
       end = tagStart;
     }
   }
-  // Cek APEv2 footer ("APETAGEX")
   if (end >= 32) {
     const apeFooterStart = end - 32;
     if (buf.subarray(apeFooterStart, apeFooterStart + 8).toString('ascii') === 'APETAGEX') {
@@ -99,7 +95,6 @@ function parseMpegFrameHeader(buf: Buffer, offset: number): FrameHeaderInfo | nu
   const b2 = buf[offset + 2];
   const b3 = buf[offset + 3];
 
-  // Sync word 11-bit: 0xFF diikuti 0xE0
   if (b0 !== 0xff || (b1 & 0xe0) !== 0xe0) return null;
 
   const versionBits = (b1 >> 3) & 0x03; // 3 = MPEG-1, 2 = MPEG-2, 0 = MPEG-2.5
@@ -127,7 +122,6 @@ function parseMpegFrameHeader(buf: Buffer, offset: number): FrameHeaderInfo | nu
     };
   }
 
-  // Fallback MPEG-2 / 2.5 Layer III (jarang terjadi karena kita kunci mp3_44100_128)
   const mpeg2Bitrates = [
     0, 8000, 16000, 24000, 32000, 40000, 48000, 56000, 64000, 80000, 96000, 112000, 128000,
     144000, 160000, 0,
@@ -148,10 +142,6 @@ function parseMpegFrameHeader(buf: Buffer, offset: number): FrameHeaderInfo | nu
   };
 }
 
-/**
- * Mengecek apakah sebuah frame adalah metadata VBR/info (Xing, Info, atau VBRI)
- * yang wajib dibuang agar tidak menyebabkan klik/pop atau durasi meleset saat disambung.
- */
 function isMetadataFrame(frame: Buffer): boolean {
   const ascii = frame.subarray(0, Math.min(frame.length, 64)).toString('ascii');
   return ascii.includes('Xing') || ascii.includes('Info') || ascii.includes('VBRI');
@@ -159,7 +149,7 @@ function isMetadataFrame(frame: Buffer): boolean {
 
 /**
  * Membersihkan buffer MP3 dari header ID3v2, tag ID3v1/APE, serta frame Xing/Info/VBRI,
- * lalu menghitung jumlah frame valid dan durasi presisi.
+ * lalu menghitung jumlah frame valid, durasi presisi, dan mode channel (mono/stereo).
  */
 export function stripAndMeasureMp3(rawBuffer: Buffer): ParsedMp3Audio {
   const startOffset = getId3v2Size(rawBuffer);
@@ -169,6 +159,7 @@ export function stripAndMeasureMp3(rawBuffer: Buffer): ParsedMp3Audio {
   let offset = startOffset;
   let frameCount = 0;
   let durationSec = 0;
+  let detectedIsMono: boolean | null = null;
 
   while (offset + 4 <= endOffset) {
     const header = parseMpegFrameHeader(rawBuffer, offset);
@@ -179,6 +170,9 @@ export function stripAndMeasureMp3(rawBuffer: Buffer): ParsedMp3Audio {
 
     const frameSlice = rawBuffer.subarray(offset, offset + header.frameLength);
     if (!isMetadataFrame(frameSlice)) {
+      if (detectedIsMono === null) {
+        detectedIsMono = header.isMono;
+      }
       cleanFrames.push(frameSlice);
       frameCount += 1;
       durationSec += header.samplesPerFrame / header.sampleRate;
@@ -187,13 +181,13 @@ export function stripAndMeasureMp3(rawBuffer: Buffer): ParsedMp3Audio {
     offset += header.frameLength;
   }
 
-  // Fallback aman jika buffer tidak standar
   if (cleanFrames.length === 0) {
     const sliced = rawBuffer.subarray(startOffset, endOffset);
     return {
       framesBuffer: sliced,
       frameCount: 0,
       durationSec: Number((sliced.length / 16000).toFixed(3)),
+      isMono: true,
     };
   }
 
@@ -201,35 +195,20 @@ export function stripAndMeasureMp3(rawBuffer: Buffer): ParsedMp3Audio {
     framesBuffer: Buffer.concat(cleanFrames),
     frameCount,
     durationSec,
+    isMono: detectedIsMono ?? true,
   };
 }
 
 /**
- * Membuat 1 frame MP3 hening valid (MPEG-1 Layer 3, 44.1kHz, 128kbps, Joint Stereo, 417 byte).
- * Durasi tepat 1152 / 44100 = 26.122449 ms.
+ * Membuat buffer keheningan MP3 100% valid hasil encoder LAME (MPEG-1 Layer 3, 44.1kHz, 128kbps)
+ * dengan mode channel (mono atau stereo) identik agar dekoder Chrome/Safari tidak pernah berhenti di sambungan.
  */
-let cachedSilentFrame: Buffer | null = null;
+const silentChunkCache = new Map<string, { buffer: Buffer; durationSec: number }>();
 
-export function getSilentMp3Frame(): Buffer {
-  if (cachedSilentFrame) return cachedSilentFrame;
-
-  const frame = Buffer.alloc(417, 0);
-  // 0xFF 0xFB = Sync + MPEG-1 + Layer 3 + No CRC
-  // 0x90      = Bitrate index 9 (128kbps) + Sample rate index 0 (44.1kHz) + Padding 0 + Private 0
-  // 0x64      = Joint Stereo + Mode ext + Original
-  frame[0] = 0xff;
-  frame[1] = 0xfb;
-  frame[2] = 0x90;
-  frame[3] = 0x64;
-  // Side info (32 byte) tetap nol (part2_3_length = 0 -> dekoder menghasilkan 1152 sampel hening sempurna)
-  cachedSilentFrame = frame;
-  return frame;
-}
-
-/**
- * Menghasilkan buffer keheningan MP3 presisi untuk durasi tertentu (0 - 3000ms).
- */
-export function createSilenceMp3Buffer(pauseMs: number): {
+export function createSilenceMp3Buffer(
+  pauseMs: number,
+  isMono = true
+): {
   buffer: Buffer;
   durationSec: number;
 } {
@@ -243,16 +222,40 @@ export function createSilenceMp3Buffer(pauseMs: number): {
     return { buffer: Buffer.alloc(0), durationSec: 0 };
   }
 
-  const singleFrame = getSilentMp3Frame();
-  const frames: Buffer[] = new Array(frameCount);
+  const cacheKey = `${isMono ? 'm' : 's'}_${frameCount}`;
+  const cached = silentChunkCache.get(cacheKey);
+  if (cached) return cached;
+
+  const channels = isMono ? 1 : 2;
+  const encoder = new Mp3Encoder(channels, 44100, 128);
+  const zeroFrame = new Int16Array(1152);
+  const encodedParts: Buffer[] = [];
+
   for (let i = 0; i < frameCount; i++) {
-    frames[i] = singleFrame;
+    const encoded = isMono
+      ? encoder.encodeBuffer(zeroFrame)
+      : encoder.encodeBuffer(zeroFrame, zeroFrame);
+    if (encoded.length > 0) {
+      encodedParts.push(Buffer.from(encoded));
+    }
   }
 
-  return {
-    buffer: Buffer.concat(frames),
-    durationSec: frameCount * MP3_44100_FRAME_DURATION_SEC,
+  const flushed = encoder.flush();
+  if (flushed.length > 0) {
+    encodedParts.push(Buffer.from(flushed));
+  }
+
+  const rawSilent = Buffer.concat(encodedParts);
+  const parsedSilent = stripAndMeasureMp3(rawSilent);
+  const result = {
+    buffer: parsedSilent.framesBuffer,
+    durationSec: parsedSilent.durationSec,
   };
+
+  if (silentChunkCache.size < 64) {
+    silentChunkCache.set(cacheKey, result);
+  }
+  return result;
 }
 
 /**
@@ -276,7 +279,7 @@ export function stitchMp3Buffers(items: StitchInputItem[]): StitchMp3Result {
     let pauseDurationSec = 0;
     const isLast = i === items.length - 1;
     if (!isLast && item.pauseAfterMs > 0) {
-      const silence = createSilenceMp3Buffer(item.pauseAfterMs);
+      const silence = createSilenceMp3Buffer(item.pauseAfterMs, parsed.isMono);
       if (silence.buffer.length > 0) {
         parts.push(silence.buffer);
         pauseDurationSec = silence.durationSec;

@@ -65,13 +65,13 @@ export function pcmToMp3Buffer(pcmBuffer: Buffer, sourceSampleRate = 24000): Buf
 
   const resampled = resampleMonoInt16(monoSamples, sourceSampleRate, TARGET_SAMPLE_RATE);
 
-  // Encode sebagai stereo identik (2 channel, 44.1kHz, 128kbps) agar selaras 100% dengan frame hening mp3-stitcher
-  const encoder = new Mp3Encoder(2, TARGET_SAMPLE_RATE, TARGET_KBPS);
+  // Encode sebagai Mono 44.1kHz 128kbps agar 100% identik dengan output ElevenLabs mp3_44100_128
+  const encoder = new Mp3Encoder(1, TARGET_SAMPLE_RATE, TARGET_KBPS);
   const mp3Parts: Buffer[] = [];
 
   for (let i = 0; i < resampled.length; i += CHUNK_SAMPLES) {
     const slice = resampled.subarray(i, Math.min(i + CHUNK_SAMPLES, resampled.length));
-    const encoded = encoder.encodeBuffer(slice, slice);
+    const encoded = encoder.encodeBuffer(slice);
     if (encoded.length > 0) {
       mp3Parts.push(Buffer.from(encoded));
     }
