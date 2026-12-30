@@ -40,8 +40,9 @@ const URL_START_REGEX = /^https?:\/\//i;
 const TIME_COLON_REGEX = /\d:\d/;
 // Awalan timestamp skrip seperti [00:01], [01:28], [00:01:28], atau (00:01)
 const LEADING_TIMESTAMP_REGEX = /^[\[(](\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?)[\])]\s*/;
-// Baris catatan efek suara murni seperti "[SFX: CRUUUT! ...]" atau "[01:27] [SFX: ...]"
-const PURE_SFX_LINE_REGEX = /^[\[(]\s*(?:sfx|bgm|musik|music|sound effect|efek suara)\s*[:\-].*[\])]$/i;
+// Baris catatan efek suara / musik murni seperti "[SFX: CRUUUT! ...]" atau "[02:52] [OUTRO: Musik...]"
+const PURE_SFX_LINE_REGEX =
+  /^[\[(]\s*(?:sfx|bgm|intro|outro|musik|music|sound effect|efek suara)\s*[:\-].*[\])]$/i;
 
 export function isPureSfxStageLine(line: string): boolean {
   let working = line.trim();

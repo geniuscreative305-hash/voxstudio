@@ -490,12 +490,10 @@ export default function HistoryPage() {
                     <span>.TXT</span>
                   </button>
 
-                  {project.signed_audio_url && (
+                  {project.final_audio_path && (
                     <a
-                      href={project.signed_audio_url}
-                      download={`${project.title.replace(/[^a-zA-Z0-9-_ ]/g, '').trim() || 'voxstudio'}.mp3`}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      href={`/api/projects/${encodeURIComponent(project.id)}/download`}
+                      download={`${project.title.replace(/[<>:"/\\|?*]/g, '').trim() || 'voxstudio'}.mp3`}
                       title="Download MP3"
                       className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 text-xs font-medium text-[#0F172A] hover:bg-[#F8FAFC]"
                     >

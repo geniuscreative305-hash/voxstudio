@@ -172,14 +172,15 @@ export function StickyAudioPlayer() {
   };
 
   const handleDownloadMp3 = () => {
-    if (!project?.signed_audio_url) return;
+    if (!project || !hasAudio) return;
+    const safeName = project.title.replace(/[<>:"/\\|?*]/g, '').trim() || 'voxstudio-audio';
     const a = document.createElement('a');
-    const safeName = project.title.replace(/[^a-zA-Z0-9-_ ]/g, '').trim() || 'voxstudio-audio';
-    a.href = project.signed_audio_url;
+    a.href = `/api/projects/${encodeURIComponent(project.id)}/download`;
     a.download = `${safeName}.mp3`;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
+    document.body.appendChild(a);
     a.click();
+    a.remove();
+    showToast({ type: 'success', title: `Mengunduh ${safeName}.mp3` });
   };
 
   const handleTogglePin = async () => {
