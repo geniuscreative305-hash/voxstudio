@@ -32,6 +32,7 @@ import {
   estimateCostUsd,
   getModelDefinition,
   getModelsByProvider,
+  isVoiceBlockedOnFreeApi,
   QUICK_AUDIO_TAGS,
   QUICK_BREAK_TAGS,
   SUPPORTED_LANGUAGES,
@@ -88,6 +89,7 @@ interface CacheCheckStats {
 export function StudioWorkspace() {
   const {
     userId,
+    subscription,
     voicesByProvider,
     favoritesByProvider,
     seriesList,
@@ -156,6 +158,13 @@ export function StudioWorkspace() {
   const providerModels = useMemo(() => getModelsByProvider(provider), [provider]);
   const activeVoices = voicesByProvider[provider] ?? [];
   const activeFavorites = favoritesByProvider[provider] ?? [];
+  const isFreeElevenLabs =
+    provider === 'elevenlabs' && Boolean(subscription && !subscription.isPaid);
+
+  const voiceByIdMap = useMemo(
+    () => new Map(activeVoices.map((v) => [v.voice_id, v])),
+    [activeVoices]
+  );
 
   // 1. Pulihkan Auto-Save Draft dari localStorage saat pertama kali buka
   useEffect(() => {
@@ -300,6 +309,23 @@ export function StudioWorkspace() {
     [rawScript, mode, defaultPauseMs, unlabeledBehavior]
   );
 
+  // Deteksi tokoh yang memakai suara Voice Library (Paid API) saat akun ElevenLabs masih Free
+  const paidApiBlockedSpeakers = useMemo(() => {
+    if (!isFreeElevenLabs) return [] as string[];
+    if (mode === 'single') {
+      if (!singleVoice?.voiceId) return [];
+      const meta = voiceByIdMap.get(singleVoice.voiceId);
+      return isVoiceBlockedOnFreeApi(meta, true) ? ['Pengisi Suara'] : [];
+    }
+    return parsed.speakers
+      .filter((sp) => {
+        const assignedId = speakerMap[sp.normalizedKey]?.voiceId;
+        if (!assignedId) return false;
+        return isVoiceBlockedOnFreeApi(voiceByIdMap.get(assignedId), true);
+      })
+      .map((sp) => sp.name);
+  }, [isFreeElevenLabs, mode, singleVoice, parsed.speakers, speakerMap, voiceByIdMap]);
+
   // Cek peringatan audio tag pada model v2 / flash v2.5
   const hasAudioTagWarning = useMemo(() => {
     return Boolean(modelDef.warnOnAudioTags && AUDIO_TAG_REGEX.test(rawScript));
@@ -440,23 +466,42 @@ export function StudioWorkspace() {
   };
 
   // Auto-Pilihkan Suara dari Shortlist Favorit lalu Katalog sesuai Provider aktif
-  const handleAutoAssignVoices = () => {
-    const pool: CatalogVoice[] = [
-      ...activeFavorites.map((f) => ({
-        voice_id: f.voice_id,
-        name: f.voice_name,
-        provider: f.provider,
-        preview_url: f.preview_url,
-        labels: f.labels_json ?? {},
-      })),
+  // (Otomatis menghindari suara Voice Library berbayar jika akun ElevenLabs masih Free)
+  const handleAutoAssignVoices = (replacePaidOnly = false) => {
+    const rawPool: CatalogVoice[] = [
+      ...activeFavorites.map((f) => {
+        const catalogMatch = voiceByIdMap.get(f.voice_id);
+        return {
+          voice_id: f.voice_id,
+          name: f.voice_name,
+          provider: f.provider,
+          category: catalogMatch?.category,
+          preview_url: f.preview_url,
+          labels: f.labels_json ?? {},
+        };
+      }),
       ...activeVoices.filter((v) => !activeFavorites.some((f) => f.voice_id === v.voice_id)),
     ];
+
+    const pool = isFreeElevenLabs
+      ? rawPool.filter((v) => !isVoiceBlockedOnFreeApi(v, true))
+      : rawPool;
 
     if (pool.length === 0) {
       showToast({
         type: 'error',
-        title: 'Katalog suara belum tersedia',
+        title: 'Katalog suara gratis API belum tersedia',
         description: 'Pastikan API Key provider terkait sudah tersimpan di Pengaturan.',
+      });
+      return;
+    }
+
+    if (mode === 'single' && replacePaidOnly) {
+      const chosen = pool[0];
+      setSingleVoice({ voiceId: chosen.voice_id, voiceName: chosen.name });
+      showToast({
+        type: 'success',
+        title: `Suara diganti ke "${chosen.name}" (Premade Gratis API)`,
       });
       return;
     }
@@ -464,14 +509,20 @@ export function StudioWorkspace() {
     const usedIds = new Set(
       Object.values(speakerMap)
         .map((a) => a.voiceId)
-        .filter(Boolean)
+        .filter((id) => Boolean(id) && (!replacePaidOnly || !isVoiceBlockedOnFreeApi(voiceByIdMap.get(id), isFreeElevenLabs)))
     );
 
     const nextMap = { ...speakerMap };
     let poolIdx = 0;
 
     for (const sp of parsed.speakers) {
-      if (nextMap[sp.normalizedKey]?.voiceId) continue;
+      const existingId = nextMap[sp.normalizedKey]?.voiceId;
+      const shouldReplace =
+        !existingId ||
+        (replacePaidOnly &&
+          isVoiceBlockedOnFreeApi(voiceByIdMap.get(existingId), isFreeElevenLabs));
+
+      if (!shouldReplace) continue;
 
       let chosen = pool.find((v) => !usedIds.has(v.voice_id));
       if (!chosen) {
@@ -489,8 +540,12 @@ export function StudioWorkspace() {
     setSpeakerMap(nextMap);
     showToast({
       type: 'success',
-      title: 'Suara otomatis dipilihkan',
-      description: 'Anda tetap bisa mengganti suara tokoh mana pun secara manual.',
+      title: replacePaidOnly
+        ? 'Suara Paid API diganti ke Premade'
+        : 'Suara otomatis dipilihkan',
+      description: isFreeElevenLabs
+        ? 'Hanya memilih suara Premade yang 100% gratis lewat ElevenLabs API.'
+        : 'Anda tetap bisa mengganti suara tokoh mana pun secara manual.',
     });
   };
 
@@ -1019,7 +1074,7 @@ export function StudioWorkspace() {
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
-                      onClick={handleAutoAssignVoices}
+                      onClick={() => handleAutoAssignVoices(false)}
                       disabled={parsed.speakers.length === 0}
                       className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2 py-1 text-[11px] font-medium text-[#111827] transition hover:bg-[#F3F4F6] disabled:opacity-40"
                     >
@@ -1037,10 +1092,21 @@ export function StudioWorkspace() {
                   <div className="mt-2.5 space-y-2">
                     {parsed.speakers.map((sp) => {
                       const assigned = speakerMap[sp.normalizedKey];
+                      const isPaidBlocked = Boolean(
+                        assigned?.voiceId &&
+                          isVoiceBlockedOnFreeApi(
+                            voiceByIdMap.get(assigned.voiceId),
+                            isFreeElevenLabs
+                          )
+                      );
                       return (
                         <div
                           key={sp.normalizedKey}
-                          className="rounded-lg border border-[#E5E7EB] bg-white p-2.5"
+                          className={`rounded-lg border p-2.5 ${
+                            isPaidBlocked
+                              ? 'border-amber-300 bg-amber-50/40'
+                              : 'border-[#E5E7EB] bg-white'
+                          }`}
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex min-w-0 items-center gap-1.5">
@@ -1053,6 +1119,11 @@ export function StudioWorkspace() {
                               <span className="truncate text-xs font-semibold text-[#111827]">
                                 {sp.name}
                               </span>
+                              {isPaidBlocked && (
+                                <span className="rounded-full border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[9px] font-semibold text-amber-900">
+                                  Paid API
+                                </span>
+                              )}
                             </div>
                             <span className="text-[10px] text-[#9CA3AF]">
                               {sp.lineCount} baris
@@ -1383,15 +1454,35 @@ export function StudioWorkspace() {
           </div>
         </div>
 
-        {/* Peringatan Kontekstual Model / Parser / Multi-Tokoh Gemini */}
+        {/* Peringatan Kontekstual Model / Parser / Multi-Tokoh Gemini / ElevenLabs Free Paid Voice */}
         {(hasAudioTagWarning ||
           exceedsModelLimit ||
           parsed.hasWarnings ||
+          paidApiBlockedSpeakers.length > 0 ||
           (provider === 'gemini' &&
             mode !== 'single' &&
             renderMethod === 'dialogue_api' &&
             parsed.speakers.length > 2)) && (
           <div className="space-y-1.5 border-b border-[#E2E8F0] bg-amber-50/80 px-4 py-2.5 text-xs text-amber-900 lg:px-6">
+            {paidApiBlockedSpeakers.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <span>
+                    Tokoh <strong>{paidApiBlockedSpeakers.join(', ')}</strong> memakai suara{' '}
+                    <strong>Voice Library (Paid API)</strong> yang diblokir ElevenLabs pada paket
+                    Free.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleAutoAssignVoices(true)}
+                  className="rounded-lg bg-[#0F172A] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1E293B]"
+                >
+                  Ganti Otomatis ke Premade
+                </button>
+              </div>
+            )}
             {provider === 'gemini' &&
               mode !== 'single' &&
               renderMethod === 'dialogue_api' &&

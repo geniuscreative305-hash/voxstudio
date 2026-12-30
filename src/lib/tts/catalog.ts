@@ -174,3 +174,19 @@ export const QUICK_BREAK_TAGS = [
 ] as const;
 
 export const AUDIO_TAG_REGEX = /\[(?:laughs|whispers|sighs|curious|excited|calm|sad|angry|giggles|gasps|chuckles|pause|sarcastic|cheerful|nervous|tired|shouting|[a-zA-Z\s]{2,24})\]/i;
+
+/**
+ * Mengecek apakah sebuah suara ElevenLabs diblokir untuk akun Free via API
+ * (ElevenLabs Free hanya mengizinkan kategori 'premade' melalui API; Voice Library/professional/cloned diblokir).
+ */
+export function isVoiceBlockedOnFreeApi(
+  voice: { provider: ProviderId; category?: string } | undefined | null,
+  isFreeElevenLabsPlan: boolean
+): boolean {
+  if (!isFreeElevenLabsPlan || !voice || voice.provider !== 'elevenlabs') {
+    return false;
+  }
+  const cat = (voice.category ?? '').toLowerCase().trim();
+  if (!cat) return false;
+  return cat !== 'premade';
+}

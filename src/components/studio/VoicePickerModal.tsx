@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
-import { Check, Loader2, Pause, Play, RefreshCw, Search, Star, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Loader2, Lock, Pause, Play, RefreshCw, Search, ShieldCheck, Star, X } from 'lucide-react';
 import { useVoxStudio } from '@/components/providers/VoxStudioProvider';
 import { useToast } from '@/components/ui/ToastProvider';
+import { isVoiceBlockedOnFreeApi } from '@/lib/tts/catalog';
 import {
   DEFAULT_VOICE_SETTINGS,
   type CatalogVoice,
@@ -31,6 +32,7 @@ export function VoicePickerModal({
     voicesByProvider,
     favoritesByProvider,
     voicesLoading,
+    subscription,
     toggleFavoriteVoice,
     refreshVoices,
     hasKeyForProvider,
@@ -40,14 +42,21 @@ export function VoicePickerModal({
   const voices = voicesByProvider[provider] ?? [];
   const favorites = favoritesByProvider[provider] ?? [];
   const hasApiKey = hasKeyForProvider(provider);
+  const isFreeElevenLabs =
+    provider === 'elevenlabs' && Boolean(subscription && !subscription.isPaid);
 
   const [search, setSearch] = useState('');
   const [genderFilter, setGenderFilter] = useState<'all' | 'male' | 'female'>('all');
   const [languageFilter, setLanguageFilter] = useState('all');
+  const [onlyFreePremade, setOnlyFreePremade] = useState(isFreeElevenLabs);
   const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
   const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const geminiPreviewCacheRef = useRef<Map<string, string>>(new Map());
+
+  useEffect(() => {
+    setOnlyFreePremade(isFreeElevenLabs);
+  }, [isFreeElevenLabs, open]);
 
   const favoriteIds = useMemo(
     () => new Set(favorites.map((f) => f.voice_id)),
@@ -85,6 +94,9 @@ export function VoicePickerModal({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return mergedVoices.filter((v) => {
+      if (isFreeElevenLabs && onlyFreePremade && isVoiceBlockedOnFreeApi(v, true)) {
+        return false;
+      }
       if (q) {
         const hay = `${v.name} ${Object.values(v.labels ?? {}).join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -99,7 +111,7 @@ export function VoicePickerModal({
       }
       return true;
     });
-  }, [mergedVoices, search, genderFilter, languageFilter]);
+  }, [mergedVoices, search, genderFilter, languageFilter, isFreeElevenLabs, onlyFreePremade]);
 
   const favoriteMatches = filtered.filter((v) => favoriteIds.has(v.voice_id));
   const catalogMatches = filtered.filter((v) => !favoriteIds.has(v.voice_id));
@@ -193,6 +205,7 @@ export function VoicePickerModal({
     const isSelected = selectedVoiceId === voice.voice_id;
     const isPlaying = playingVoiceId === voice.voice_id;
     const isLoading = loadingPreviewId === voice.voice_id;
+    const isPaidOnly = isVoiceBlockedOnFreeApi(voice, isFreeElevenLabs);
     const canPreview = Boolean(voice.preview_url) || voice.provider === 'gemini';
     const tags = [
       voice.labels?.gender,
@@ -209,13 +222,23 @@ export function VoicePickerModal({
         onClick={() => {
           previewAudioRef.current?.pause();
           setPlayingVoiceId(null);
+          if (isPaidOnly) {
+            showToast({
+              type: 'info',
+              title: 'Suara ini butuh paket ElevenLabs Paid',
+              description:
+                'Akun Free tidak bisa memakai suara Voice Library lewat API. Pilih suara kategori Premade agar render lancar.',
+            });
+          }
           onSelect(voice);
           onClose();
         }}
         className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition ${
           isSelected
-            ? 'border-[#111827] bg-[#F9FAFB]'
-            : 'border-transparent hover:border-[#E5E7EB] hover:bg-[#F9FAFB]'
+            ? 'border-[#2563EB] bg-[#EFF6FF]/60'
+            : isPaidOnly
+              ? 'border-transparent bg-[#F8FAFC]/70 opacity-80 hover:border-amber-200 hover:bg-amber-50/40'
+              : 'border-transparent hover:border-[#E2E8F0] hover:bg-[#F8FAFC]'
         }`}
       >
         <div className="flex min-w-0 items-center gap-2.5">
@@ -224,7 +247,7 @@ export function VoicePickerModal({
             onClick={(e) => void handleTogglePreview(e, voice)}
             disabled={!canPreview || isLoading}
             title={canPreview ? 'Putar contoh suara' : 'Preview tidak tersedia'}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#E5E7EB] bg-white text-[#111827] transition hover:bg-[#111827] hover:text-white disabled:opacity-35"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-[#E2E8F0] bg-white text-[#0F172A] transition hover:bg-[#2563EB] hover:text-white disabled:opacity-35"
           >
             {isLoading ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -236,16 +259,22 @@ export function VoicePickerModal({
           </button>
 
           <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <p className="truncate text-sm font-medium text-[#111827]">{voice.name}</p>
-              {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-[#111827]" />}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <p className="truncate text-sm font-medium text-[#0F172A]">{voice.name}</p>
+              {isSelected && <Check className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />}
+              {isPaidOnly && (
+                <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                  <Lock className="h-2.5 w-2.5" />
+                  Paid API
+                </span>
+              )}
             </div>
             {tags.length > 0 && (
               <div className="mt-0.5 flex flex-wrap gap-1">
                 {tags.map((t) => (
                   <span
                     key={t}
-                    className="rounded-full bg-[#F3F4F6] px-2 py-0.5 text-[10px] capitalize text-[#6B7280]"
+                    className="rounded-full bg-[#F1F5F9] px-2 py-0.5 text-[10px] capitalize text-[#64748B]"
                   >
                     {t}
                   </span>
@@ -338,7 +367,7 @@ export function VoicePickerModal({
               <select
                 value={languageFilter}
                 onChange={(e) => setLanguageFilter(e.target.value)}
-                className="rounded-lg border border-[#E5E7EB] bg-white px-2.5 py-1.5 text-xs text-[#111827] focus:border-[#111827] focus:outline-none"
+                className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs text-[#0F172A] focus:border-[#2563EB] focus:outline-none"
               >
                 <option value="all">Semua Bahasa / Aksen</option>
                 {availableLanguages.map((l) => (
@@ -347,6 +376,21 @@ export function VoicePickerModal({
                   </option>
                 ))}
               </select>
+            )}
+
+            {isFreeElevenLabs && (
+              <button
+                type="button"
+                onClick={() => setOnlyFreePremade((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                  onlyFreePremade
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                    : 'border-[#E2E8F0] bg-white text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>Hanya Gratis API (Premade)</span>
+              </button>
             )}
           </div>
         </div>

@@ -2,9 +2,10 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Loader2, Pause, Play, RefreshCw, Search, Star } from 'lucide-react';
+import { Loader2, Lock, Pause, Play, RefreshCw, Search, ShieldCheck, Star } from 'lucide-react';
 import { useVoxStudio } from '@/components/providers/VoxStudioProvider';
 import { useToast } from '@/components/ui/ToastProvider';
+import { isVoiceBlockedOnFreeApi } from '@/lib/tts/catalog';
 import {
   DEFAULT_VOICE_SETTINGS,
   type CatalogVoice,
@@ -16,6 +17,7 @@ export default function VoicesPage() {
     voicesByProvider,
     favoritesByProvider,
     voicesLoading,
+    subscription,
     hasKeyForProvider,
     toggleFavoriteVoice,
     refreshVoices,
@@ -26,6 +28,7 @@ export default function VoicesPage() {
   const [search, setSearch] = useState('');
   const [genderFilter, setGenderFilter] = useState<'all' | 'male' | 'female'>('all');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const [onlyFreePremade, setOnlyFreePremade] = useState(false);
   const [playingId, setPlayingId] = useState<string | null>(null);
   const [loadingPreviewId, setLoadingPreviewId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -34,6 +37,8 @@ export default function VoicesPage() {
   const voices = voicesByProvider[activeProvider] ?? [];
   const favorites = favoritesByProvider[activeProvider] ?? [];
   const hasApiKey = hasKeyForProvider(activeProvider);
+  const isFreeElevenLabs =
+    activeProvider === 'elevenlabs' && Boolean(subscription && !subscription.isPaid);
 
   const favIds = useMemo(() => new Set(favorites.map((f) => f.voice_id)), [favorites]);
 
@@ -62,6 +67,9 @@ export default function VoicesPage() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allVoices.filter((v) => {
+      if (isFreeElevenLabs && onlyFreePremade && isVoiceBlockedOnFreeApi(v, true)) {
+        return false;
+      }
       if (onlyFavorites && !favIds.has(v.voice_id)) return false;
       if (genderFilter !== 'all') {
         const g = (v.labels?.gender || '').toLowerCase();
@@ -73,7 +81,7 @@ export default function VoicesPage() {
       }
       return true;
     });
-  }, [allVoices, search, genderFilter, onlyFavorites, favIds]);
+  }, [allVoices, search, genderFilter, onlyFavorites, favIds, isFreeElevenLabs, onlyFreePremade]);
 
   const playUrl = (voiceId: string, url: string) => {
     if (!audioRef.current) {
@@ -240,6 +248,21 @@ export default function VoicesPage() {
           <Star className={`h-3.5 w-3.5 ${onlyFavorites ? 'fill-amber-400 text-amber-400' : ''}`} />
           <span>Favorit ({favorites.length})</span>
         </button>
+
+        {isFreeElevenLabs && (
+          <button
+            type="button"
+            onClick={() => setOnlyFreePremade((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition ${
+              onlyFreePremade
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                : 'border-[#E2E8F0] bg-white text-[#0F172A] hover:bg-[#F1F5F9]'
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>Gratis API (Premade)</span>
+          </button>
+        )}
       </div>
 
       {!hasApiKey && allVoices.length === 0 ? (
@@ -274,6 +297,7 @@ export default function VoicesPage() {
             const isFav = favIds.has(voice.voice_id);
             const isPlaying = playingId === voice.voice_id;
             const isLoading = loadingPreviewId === voice.voice_id;
+            const isPaidOnly = isVoiceBlockedOnFreeApi(voice, isFreeElevenLabs);
             const canPreview = Boolean(voice.preview_url) || voice.provider === 'gemini';
             const tags = [
               voice.labels?.gender,
@@ -307,7 +331,15 @@ export default function VoicesPage() {
                   </button>
 
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-[#111827]">{voice.name}</p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate text-sm font-semibold text-[#111827]">{voice.name}</p>
+                      {isPaidOnly && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          <Lock className="h-2.5 w-2.5" />
+                          Paid API
+                        </span>
+                      )}
+                    </div>
                     <p className="mt-0.5 truncate text-[11px] text-[#9CA3AF]">
                       {voice.provider === 'gemini' ? 'Google Gemini TTS' : voice.category || 'catalog'}
                     </p>
